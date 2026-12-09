@@ -211,7 +211,10 @@
     docCategory: 'all',
     docQuery: '',
     docPage: 1,
-    docPageSize: 6
+    docPageSize: 6,
+    docCollapsed: new Set(),
+    docRenameId: null,
+    ctxCatId: null
   };
 
   const PAGE_META = {
@@ -1115,7 +1118,7 @@
 
   /* ---------------- 文档 ---------------- */
   const docs = () => data.docs || [];
-  const docCategories = () => data.docCategories || [];
+  const docCategories = () => (data.docCategories || []).map((c) => ({ ...c, parentId: c.parentId || null }));
   const currentDoc = () => docs().find((d) => d.id === state.docId) || null;
 
   const categoryName = (id) => {
@@ -1123,6 +1126,56 @@
     const c = docCategories().find((x) => x.id === id);
     return c ? c.name : '未分类';
   };
+
+  /* —— 树形辅助 —— */
+  function buildCategoryTree() {
+    const cats = docCategories();
+    const byId = new Map(cats.map((c) => [c.id, c]));
+    const children = new Map(); // parentId → [cat, ...]
+    for (const c of cats) {
+      const key = c.parentId || '__root__';
+      if (!children.has(key)) children.set(key, []);
+      children.get(key).push(c);
+    }
+    // 排序：按 name
+    for (const arr of children.values()) arr.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    const roots = children.get('__root__') || [];
+    return { byId, children, roots };
+  }
+
+  function subCategoryIds(tree, catId) {
+    // 返回 catId 及其所有后代的 id 集合
+    const ids = new Set([catId]);
+    const walk = (id) => {
+      const subs = tree.children.get(id) || [];
+      for (const s of subs) { ids.add(s.id); walk(s.id); }
+    };
+    walk(catId);
+    return ids;
+  }
+
+  function docCountFor(tree, catId) {
+    const ids = subCategoryIds(tree, catId);
+    return docs().filter((d) => ids.has(d.categoryId)).length;
+  }
+
+  function docCountDirect(catId) {
+    return docs().filter((d) => d.categoryId === catId).length;
+  }
+
+  /* 完整路径名（用于编辑器下拉） */
+  function categoryFullName(id, tree) {
+    const c = tree.byId.get(id);
+    if (!c) return '未分类';
+    const parts = [c.name];
+    let cur = c;
+    while (cur.parentId) {
+      cur = tree.byId.get(cur.parentId);
+      if (!cur) break;
+      parts.unshift(cur.name);
+    }
+    return parts.join(' / ');
+  }
 
   let previewTimer = null;
   let docSaveTimer = null;
@@ -1187,58 +1240,155 @@
   function renderDocList() {
     const all = docs();
     const q = state.docQuery.trim().toLowerCase();
-    const countOf = (id) =>
-      id === 'all' ? all.length : id === 'none' ? all.filter((d) => !d.categoryId).length : all.filter((d) => d.categoryId === id).length;
 
-    const chips = [
-      `<span class="cat-wrap"><button class="cat-chip ${state.docCategory === 'all' ? 'is-active' : ''}" data-cat="all">全部 <em>${all.length}</em></button></span>`
-    ];
-    for (const c of docCategories()) {
-      chips.push(
-        `<span class="cat-wrap"><button class="cat-chip ${state.docCategory === c.id ? 'is-active' : ''}" data-cat="${c.id}">${escapeHtml(
-          c.name
-        )} <em>${countOf(c.id)}</em></button><button class="cat-x" data-cat-del="${c.id}" title="删除分类">×</button></span>`
-      );
+    // 搜索模式：扁平列表 + 分页
+    if (q) {
+      const tree = buildCategoryTree();
+      let list = all.filter((d) => (d.title || '').toLowerCase().includes(q) || (d.content || '').toLowerCase().includes(q));
+      list.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+
+      const pages = Math.max(1, Math.ceil(list.length / state.docPageSize));
+      if (state.docPage > pages) state.docPage = pages;
+      if (state.docPage < 1) state.docPage = 1;
+      const start = (state.docPage - 1) * state.docPageSize;
+      const rows = list.slice(start, start + state.docPageSize);
+
+      $('#docTree').classList.add('hidden');
+      $('#docFlat').classList.remove('hidden');
+      $('#docPager').classList.remove('hidden');
+      $('#docEmpty').style.display = list.length ? 'none' : '';
+
+      $('#docList').innerHTML = rows
+        .map((d) => {
+          const t = d.updatedAt ? new Date(d.updatedAt) : new Date();
+          const time = `${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}`;
+          const hits = countMatches(d.title, q) + countMatches(d.content, q);
+          const snip = snippetOf(d.content, q);
+          const meta = `${hits ? `${hits} 处匹配 · ` : ''}${time}`;
+          return `<li class="doc-item ${d.id === state.docId ? 'is-active' : ''}" data-doc="${d.id}">
+            <div class="doc-item-title">${highlightHtml(d.title || '未命名文档', q)}</div>
+            <div class="doc-item-meta"><span>${escapeHtml(categoryFullName(d.categoryId, tree))}</span><span>${meta}</span></div>
+            ${snip ? `<div class="doc-snippet">${highlightHtml(snip, q)}</div>` : ''}
+          </li>`;
+        })
+        .join('');
+      $('#docPageInfo').textContent = `${state.docPage} / ${pages}`;
+      $('#docPrev').disabled = state.docPage <= 1;
+      $('#docNext').disabled = state.docPage >= pages;
+      return;
     }
-    if (all.some((d) => !d.categoryId)) {
-      chips.push(
-        `<span class="cat-wrap"><button class="cat-chip ${state.docCategory === 'none' ? 'is-active' : ''}" data-cat="none">未分类 <em>${countOf(
-          'none'
-        )}</em></button></span>`
-      );
+
+    // 树形模式
+    $('#docTree').classList.remove('hidden');
+    $('#docFlat').classList.add('hidden');
+    $('#docPager').classList.add('hidden');
+
+    const tree = buildCategoryTree();
+    const html = renderTreeNodes(tree);
+    $('#docTree').innerHTML = html;
+    $('#docEmpty').style.display = ''; // tree 内部会处理空态
+  }
+
+  /* —— 树形渲染 —— */
+  function renderTreeNodes(tree) {
+    const all = docs();
+    const hasUncategorized = all.some((d) => !d.categoryId);
+    const totalCats = docCategories().length;
+
+    if (totalCats === 0 && !hasUncategorized && all.length === 0) {
+      return '';
     }
-    $('#catChips').innerHTML = chips.join('');
 
-    let list = all.slice();
-    if (state.docCategory === 'none') list = list.filter((d) => !d.categoryId);
-    else if (state.docCategory !== 'all') list = list.filter((d) => d.categoryId === state.docCategory);
-    if (q) list = list.filter((d) => (d.title || '').toLowerCase().includes(q) || (d.content || '').toLowerCase().includes(q));
-    list.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+    const parts = [];
 
-    const pages = Math.max(1, Math.ceil(list.length / state.docPageSize));
-    if (state.docPage > pages) state.docPage = pages;
-    if (state.docPage < 1) state.docPage = 1;
-    const start = (state.docPage - 1) * state.docPageSize;
-    const rows = list.slice(start, start + state.docPageSize);
+    // 虚拟根：全部
+    const allCount = all.length;
+    parts.push(renderVirtualGroup('__all__', '全部文档', allCount, tree.roots));
 
-    $('#docList').innerHTML = rows
-      .map((d) => {
-        const t = d.updatedAt ? new Date(d.updatedAt) : new Date();
-        const time = `${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}`;
-        const hits = q ? countMatches(d.title, q) + countMatches(d.content, q) : 0;
-        const snip = q ? snippetOf(d.content, q) : '';
-        const meta = `${hits ? `${hits} 处匹配 · ` : ''}${time}`;
-        return `<li class="doc-item ${d.id === state.docId ? 'is-active' : ''}" data-doc="${d.id}">
-          <div class="doc-item-title">${highlightHtml(d.title || '未命名文档', q)}</div>
-          <div class="doc-item-meta"><span>${escapeHtml(categoryName(d.categoryId))}</span><span>${meta}</span></div>
-          ${snip ? `<div class="doc-snippet">${highlightHtml(snip, q)}</div>` : ''}
-        </li>`;
-      })
-      .join('');
-    $('#docEmpty').style.display = list.length ? 'none' : '';
-    $('#docPageInfo').textContent = `${state.docPage} / ${pages}`;
-    $('#docPrev').disabled = state.docPage <= 1;
-    $('#docNext').disabled = state.docPage >= pages;
+    // 顶级分类递归
+    for (const cat of tree.roots) {
+      parts.push(renderCatNode(cat, tree, 0));
+    }
+
+    // 未分类（如有）
+    if (hasUncategorized) {
+      const noneCount = all.filter((d) => !d.categoryId).length;
+      parts.push(renderVirtualGroup('__none__', '未分类', noneCount, []));
+      // 未分类文档
+      for (const d of all.filter((d) => !d.categoryId).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))) {
+        parts.push(renderDocNode(d, 0));
+      }
+    }
+
+    return `<div class="tree-group">${parts.join('')}</div>`;
+  }
+
+  function renderVirtualGroup(virtualId, label, count, children) {
+    const isActive = state.docCategory === virtualId;
+    const hasChildren = count > 0 || children.length > 0;
+    const isCollapsed = state.docCollapsed.has(virtualId);
+    const expandClass = !hasChildren ? 'empty' : isCollapsed ? 'collapsed' : '';
+    const showChildren = hasChildren && !isCollapsed;
+
+    let rows = '';
+    if (virtualId === '__all__') {
+      // 全部 — 不展开子节点（它们各自独立显示）
+    } else if (virtualId === '__none__') {
+      // 未分类 — 单独处理
+    } else if (showChildren && children.length) {
+      rows = children.map((d) => renderDocNode(d, 1)).join('');
+    }
+
+    return `
+      <div class="tree-node" data-node="${virtualId}" data-kind="virtual">
+        <div class="tree-cat-row tree-virtual ${isActive ? 'is-active' : ''}" data-cat="${virtualId}">
+          <span class="tree-expand ${expandClass}" data-expand="${virtualId}" title="展开/折叠">▶</span>
+          <span class="tree-folder is-open" data-folder="${virtualId}">📁</span>
+          <span class="tree-cat-name">${escapeHtml(label)}</span>
+          <span class="tree-cat-count">${count}</span>
+        </div>
+        ${showChildren && rows ? `<div class="tree-children">${rows}</div>` : ''}
+      </div>`;
+  }
+
+  function renderCatNode(cat, tree, depth) {
+    const subs = tree.children.get(cat.id) || [];
+    const directDocs = docs().filter((d) => d.categoryId === cat.id).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+    const total = docCountFor(tree, cat.id);
+    const hasChildren = subs.length > 0 || directDocs.length > 0;
+    const isCollapsed = state.docCollapsed.has(cat.id);
+    const expandClass = !hasChildren ? 'empty' : isCollapsed ? 'collapsed' : '';
+    const isActive = state.docCategory === cat.id;
+    const isOpen = hasChildren && !isCollapsed;
+
+    const childHtml = [];
+    if (isOpen) {
+      for (const d of directDocs) childHtml.push(renderDocNode(d, depth + 1));
+      for (const sub of subs) childHtml.push(renderCatNode(sub, tree, depth + 1));
+    }
+
+    return `
+      <div class="tree-node" data-node="${cat.id}" data-kind="category">
+        <div class="tree-cat-row ${isActive ? 'is-active' : ''}" data-cat="${cat.id}">
+          <span class="tree-expand ${expandClass}" data-expand="${cat.id}" title="展开/折叠">▶</span>
+          <span class="tree-folder ${isOpen ? 'is-open' : ''}">${isOpen ? '📂' : '📁'}</span>
+          <span class="tree-cat-name">${escapeHtml(cat.name)}</span>
+          <span class="tree-cat-count">${total}</span>
+          <span class="tree-cat-actions">
+            <button data-subcat="${cat.id}" title="子分类">＋</button>
+            <button data-cat-rename="${cat.id}" title="重命名">✎</button>
+          </span>
+        </div>
+        ${isOpen && childHtml.length ? `<div class="tree-children">${childHtml.join('')}</div>` : ''}
+      </div>`;
+  }
+
+  function renderDocNode(d, depth) {
+    const isActive = d.id === state.docId;
+    return `<div class="tree-doc-row ${isActive ? 'is-active' : ''}" data-doc="${d.id}" style="padding-left:${14 + depth * 14}px">
+      <span class="tree-doc-icon">📄</span>
+      <span class="tree-doc-title">${escapeHtml(d.title || '未命名文档')}</span>
+    </div>`;
   }
 
   function applyDocMode() {
@@ -1271,17 +1421,31 @@
     $('#docEditorInner').classList.remove('hidden');
 
     if (document.activeElement !== $('#docTitle')) $('#docTitle').value = doc.title || '';
+    const tree = buildCategoryTree();
     const catSel = $('#docCategory');
-    catSel.innerHTML =
-      `<option value="">未分类</option>` +
-      docCategories()
-        .map((c) => `<option value="${c.id}" ${c.id === doc.categoryId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`)
-        .join('');
+    const optGroups = renderCatSelectOptions(tree, doc.categoryId);
+    catSel.innerHTML = optGroups;
     if (document.activeElement !== $('#mdSource')) $('#mdSource').value = doc.content || '';
     applyDocMode();
     updatePreview();
     updateDocMeta();
     $('#docSaveState').textContent = '已保存';
+  }
+
+  /* 编辑器分类下拉：按层级缩进显示 */
+  function renderCatSelectOptions(tree, currentId) {
+    const opts = [`<option value="">未分类</option>`];
+    const walk = (cats, depth) => {
+      for (const c of cats) {
+        const indent = '\u00A0\u00A0'.repeat(depth);
+        const selected = c.id === currentId ? ' selected' : '';
+        opts.push(`<option value="${c.id}"${selected}>${indent}${escapeHtml(c.name)}</option>`);
+        const subs = tree.children.get(c.id) || [];
+        walk(subs, depth + 1);
+      }
+    };
+    walk(tree.roots, 0);
+    return opts.join('');
   }
 
   function selectDoc(id) {
@@ -1291,7 +1455,9 @@
   }
 
   function newDoc() {
-    const cat = state.docCategory !== 'all' && state.docCategory !== 'none' ? state.docCategory : null;
+    const cat = state.docCategory !== 'all' && state.docCategory !== 'none' && !state.docCategory.startsWith('__')
+      ? state.docCategory
+      : null;
     const now = new Date().toISOString();
     const doc = { id: uid(), title: '未命名文档', content: '', categoryId: cat, createdAt: now, updatedAt: now };
     data.docs.push(doc);
@@ -1317,13 +1483,25 @@
     renderDocs();
   }
 
-  function addCategory(name) {
+  function addCategory(name, parentId) {
     const n = String(name || '').trim();
-    if (!n) return;
-    const cat = { id: uid(), name: n.slice(0, 20) };
+    if (!n) return null;
+    const cat = { id: uid(), name: n.slice(0, 20), parentId: parentId || null };
     data.docCategories.push(cat);
     state.docCategory = cat.id;
-    state.docPage = 1;
+    // 展开父级
+    if (parentId) state.docCollapsed.delete(parentId);
+    persist();
+    renderDocs();
+    return cat;
+  }
+
+  function renameCategory(id, newName) {
+    const cat = data.docCategories.find((c) => c.id === id);
+    if (!cat) return;
+    const n = String(newName || '').trim();
+    if (!n) return;
+    cat.name = n.slice(0, 20);
     persist();
     renderDocs();
   }
@@ -1331,10 +1509,20 @@
   function deleteCategory(id) {
     const cat = docCategories().find((c) => c.id === id);
     if (!cat) return;
-    if (!window.confirm(`删除分类「${cat.name}」？该分类下的文档会变为未分类。`)) return;
-    data.docCategories = docCategories().filter((c) => c.id !== id);
-    for (const d of docs()) if (d.categoryId === id) d.categoryId = null;
-    if (state.docCategory === id) state.docCategory = 'all';
+    const tree = buildCategoryTree();
+    const total = docCountFor(tree, id);
+    const subs = tree.children.get(id) || [];
+    const hasSubs = subs.length > 0;
+    const msg = hasSubs
+      ? `删除分类「${cat.name}」及其 ${subs.length} 个子分类？该分类下的 ${total} 篇文档和子分类都会变为未分类。`
+      : `删除分类「${cat.name}」？该分类下的文档会变为未分类。`;
+    if (!window.confirm(msg)) return;
+
+    // 收集所有后代分类 id
+    const toRemove = subCategoryIds(tree, id);
+    data.docCategories = docCategories().filter((c) => !toRemove.has(c.id));
+    for (const d of docs()) if (toRemove.has(d.categoryId)) d.categoryId = null;
+    if (state.docCategory === id || toRemove.has(state.docCategory)) state.docCategory = 'all';
     persist();
     renderDocs();
   }
@@ -2573,7 +2761,7 @@
         todos: Array.isArray(snap.todos) ? snap.todos : data.todos,
         memos: Array.isArray(snap.memos) ? snap.memos : data.memos,
         docs: Array.isArray(snap.docs) ? snap.docs : data.docs,
-        docCategories: Array.isArray(snap.docCategories) ? snap.docCategories : data.docCategories,
+        docCategories: (Array.isArray(snap.docCategories) ? snap.docCategories : data.docCategories).map((c) => ({ ...c, parentId: c.parentId || null })),
         notified: snap.notified || data.notified || {},
         assistant: normalizeAssistant(snap.assistant),
         syncMeta: normalizeSyncMetaLocal(snap.syncMeta)
@@ -2835,7 +3023,63 @@
     $('#docEmptyNew').addEventListener('click', newDoc);
     $('#docDelete').addEventListener('click', deleteDoc);
 
-    $('#docList').addEventListener('click', (e) => {
+    $('#catAddTopBtn').addEventListener('click', () => {
+      const name = window.prompt('新建顶级分类：');
+      if (name) addCategory(name, null);
+    });
+
+    /* 树形容器：事件委托 */
+    $('#docTree').addEventListener('click', (e) => {
+      // 展开/折叠
+      const exp = e.target.closest('[data-expand]');
+      if (exp) {
+        const id = exp.dataset.expand;
+        if (state.docCollapsed.has(id)) state.docCollapsed.delete(id);
+        else state.docCollapsed.add(id);
+        renderDocList();
+        return;
+      }
+      // 重命名按钮
+      const renameBtn = e.target.closest('[data-cat-rename]');
+      if (renameBtn) {
+        e.stopPropagation();
+        const id = renameBtn.dataset.catRename;
+        const c = docCategories().find((x) => x.id === id);
+        if (!c) return;
+        const n = window.prompt('重命名分类：', c.name);
+        if (n && n.trim() && n.trim() !== c.name) renameCategory(id, n.trim());
+        return;
+      }
+      // 子分类按钮
+      const subBtn = e.target.closest('[data-subcat]');
+      if (subBtn) {
+        e.stopPropagation();
+        const parentId = subBtn.dataset.subcat;
+        const name = window.prompt('新建子分类：');
+        if (name) addCategory(name, parentId);
+        return;
+      }
+      // 分类行：选中 + 展开
+      const catRow = e.target.closest('[data-cat]');
+      if (catRow) {
+        const id = catRow.dataset.cat;
+        state.docCategory = id;
+        state.docPage = 1;
+        // 如果没展开，自动展开
+        if (state.docCollapsed.has(id)) state.docCollapsed.delete(id);
+        renderDocList();
+        renderDocEditor();
+        return;
+      }
+      // 文档行
+      const docRow = e.target.closest('[data-doc]');
+      if (docRow) {
+        selectDoc(docRow.dataset.doc);
+      }
+    });
+
+    /* 扁平列表（搜索结果） */
+    $('#docList')?.addEventListener('click', (e) => {
       const item = e.target.closest('[data-doc]');
       if (item) selectDoc(item.dataset.doc);
     });
@@ -2855,35 +3099,51 @@
       renderDocList();
     });
 
-    $('#catChips').addEventListener('click', (e) => {
-      const del = e.target.closest('[data-cat-del]');
-      if (del) return deleteCategory(del.dataset.catDel);
-      const chip = e.target.closest('[data-cat]');
-      if (!chip) return;
-      state.docCategory = chip.dataset.cat;
-      state.docPage = 1;
-      renderDocList();
-      return undefined;
+    /* 右键菜单 */
+    $('#docTree').addEventListener('contextmenu', (e) => {
+      const catRow = e.target.closest('.tree-cat-row[data-cat]');
+      if (!catRow) return;
+      e.preventDefault();
+      const id = catRow.dataset.cat;
+      if (id === '__all__' || id === '__none__') return; // 虚拟分组不可右键
+      state.ctxCatId = id;
+      const menu = $('#treeCtxMenu');
+      menu.classList.remove('hidden');
+      menu.style.left = `${e.clientX}px`;
+      menu.style.top = `${e.clientY}px`;
     });
 
-    $('#catAddBtn').addEventListener('click', () => {
-      $('#catForm').classList.remove('hidden');
-      $('#catName').value = '';
-      $('#catName').focus();
+    $('#treeCtxMenu').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-cmd]');
+      if (!btn) return;
+      const cmd = btn.dataset.cmd;
+      const id = state.ctxCatId;
+      $('#treeCtxMenu').classList.add('hidden');
+      state.ctxCatId = null;
+      if (!id) return;
+      if (cmd === 'add-sub') {
+        const name = window.prompt('新建子分类：');
+        if (name) addCategory(name, id);
+      } else if (cmd === 'rename') {
+        const c = docCategories().find((x) => x.id === id);
+        if (!c) return;
+        const n = window.prompt('重命名分类：', c.name);
+        if (n && n.trim() && n.trim() !== c.name) renameCategory(id, n.trim());
+      } else if (cmd === 'add-doc') {
+        state.docCategory = id;
+        newDoc();
+      } else if (cmd === 'delete') {
+        deleteCategory(id);
+      }
     });
-    $('#catForm').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const name = $('#catName').value.trim();
-      if (name) addCategory(name);
-      $('#catForm').classList.add('hidden');
-      $('#catName').value = '';
-    });
-    $('#catName').addEventListener('blur', () => {
-      setTimeout(() => {
-        if (document.activeElement !== $('#catName') && !$('#catName').value.trim()) {
-          $('#catForm').classList.add('hidden');
-        }
-      }, 120);
+
+    // 点击外部关闭右键菜单
+    document.addEventListener('click', (e) => {
+      const menu = $('#treeCtxMenu');
+      if (!menu.classList.contains('hidden') && !menu.contains(e.target)) {
+        menu.classList.add('hidden');
+        state.ctxCatId = null;
+      }
     });
 
     $('#docTitle').addEventListener('input', (e) => {
@@ -3042,7 +3302,7 @@
         todos: Array.isArray(loaded?.todos) ? loaded.todos : [],
         memos: Array.isArray(loaded?.memos) ? loaded.memos : [],
         docs: Array.isArray(loaded?.docs) ? loaded.docs : [],
-        docCategories: Array.isArray(loaded?.docCategories) ? loaded.docCategories : [],
+        docCategories: (Array.isArray(loaded?.docCategories) ? loaded.docCategories : []).map((c) => ({ ...c, parentId: c.parentId || null })),
         notified: loaded?.notified || {},
         assistant: normalizeAssistant(loaded?.assistant),
         syncMeta: normalizeSyncMetaLocal(loaded?.syncMeta)

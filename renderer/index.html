@@ -265,26 +265,24 @@
           <aside class="card doc-side">
             <div class="doc-side-head">
               <h2>文档库</h2>
-              <button class="text-btn" id="docNewBtn">+ 新建</button>
+              <div class="doc-side-actions">
+                <button class="text-btn" id="catAddTopBtn" title="新建顶级分类">＋ 分类</button>
+                <button class="text-btn" id="docNewBtn">＋ 文档</button>
+              </div>
             </div>
-
-            <div class="cat-bar">
-              <div class="cat-chips" id="catChips"></div>
-              <button class="cat-add" id="catAddBtn" title="新建分类">＋</button>
-            </div>
-            <form class="cat-new hidden" id="catForm" autocomplete="off">
-              <input type="text" id="catName" maxlength="20" placeholder="分类名称，回车确认" />
-            </form>
 
             <div class="doc-search">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-              <input type="search" id="docSearch" placeholder="搜索文档" />
+              <input type="search" id="docSearch" placeholder="搜索文档（搜索时扁平化）" />
             </div>
 
-            <ul class="doc-list" id="docList"></ul>
+            <div class="doc-tree" id="docTree"></div>
+            <div class="doc-flat hidden" id="docFlat">
+              <ul class="doc-list" id="docList"></ul>
+            </div>
             <div class="empty" id="docEmpty">暂无文档</div>
 
-            <div class="doc-pager">
+            <div class="doc-pager hidden" id="docPager">
               <button class="pager-btn" id="docPrev">上一页</button>
               <span id="docPageInfo">1 / 1</span>
               <button class="pager-btn" id="docNext">下一页</button>
@@ -701,6 +699,14 @@
   </div>
 
   <div class="toast" id="toast"></div>
+
+  <div class="ctx-menu hidden" id="treeCtxMenu">
+    <button data-cmd="add-sub">＋ 新建子分类</button>
+    <button data-cmd="rename">✎ 重命名</button>
+    <button data-cmd="add-doc">＋ 在本分类新建文档</button>
+    <span class="ctx-sep"></span>
+    <button data-cmd="delete" class="danger">🗑 删除分类</button>
+  </div>
 
   <script src="app.js"></script>
 </body>
