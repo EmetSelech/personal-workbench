@@ -30,6 +30,54 @@
   /* ---------------- 数据层 ---------------- */
   const LS_KEY = 'personal-workbench-data-v1';
 
+  // 浏览器模式下用 SheetJS 直接生成 .xlsx 并触发下载
+  function browserExportExcel(payload) {
+    return new Promise((resolve) => {
+      const rows = Array.isArray(payload?.rows) ? payload.rows : [];
+      if (!rows.length) {
+        resolve({ ok: false, error: '没有可导出的内容' });
+        return;
+      }
+      const doWrite = () => {
+        try {
+          const XLSX = window.XLSX;
+          if (!XLSX) {
+            resolve({ ok: false, error: 'Excel 导出库未加载' });
+            return;
+          }
+          const header = Array.isArray(payload?.header) && payload.header.length ? payload.header : Object.keys(rows[0]);
+          const colWidths = Array.isArray(payload?.colWidths) ? payload.colWidths : [];
+          const ws = XLSX.utils.json_to_sheet(rows, { header });
+          ws['!cols'] = header.map((_, i) => ({ wch: colWidths[i] || 16 }));
+          if (ws['!ref']) ws['!autofilter'] = { ref: ws['!ref'] };
+          const wb = XLSX.utils.book_new();
+          const fileName = String(payload?.fileName || '导出');
+          const sheetName = fileName.includes('备忘') ? '备忘录' : '待办清单';
+          XLSX.utils.book_append_sheet(wb, ws, sheetName);
+          XLSX.writeFile(wb, `${fileName}.xlsx`);
+          resolve({ ok: true });
+        } catch (err) {
+          resolve({ ok: false, error: String(err && err.message ? err.message : err) });
+        }
+      };
+      if (window.XLSX) {
+        doWrite();
+      } else {
+        let waited = 0;
+        const timer = setInterval(() => {
+          waited += 100;
+          if (window.XLSX) {
+            clearInterval(timer);
+            doWrite();
+          } else if (waited > 8000) {
+            clearInterval(timer);
+            resolve({ ok: false, error: 'Excel 导出库加载超时，请刷新页面后重试' });
+          }
+        }, 100);
+      }
+    });
+  }
+
   const localApi = {
     async load() {
       try {
@@ -61,11 +109,11 @@
         input.click();
       });
     },
-    async exportTodosExcel() {
-      return { ok: false, error: 'Excel 导出仅在桌面应用中可用' };
+    async exportTodosExcel(payload) {
+      return browserExportExcel(payload);
     },
-    async exportMemosExcel() {
-      return { ok: false, error: 'Excel 导出仅在桌面应用中可用' };
+    async exportMemosExcel(payload) {
+      return browserExportExcel(payload);
     },
     async exportDoc(payload) {
       if (payload.format === 'pdf') return { ok: false, error: 'PDF 导出仅在桌面应用中可用' };

@@ -640,6 +640,20 @@
 
   <div class="toast" id="toast"></div>
 
+  <script>
+    // 浏览器模式（非 Electron）下按需加载 SheetJS，使 Excel 导出在网页版也可用
+    if (!window.workbench) {
+      var xlsxScript = document.createElement('script');
+      xlsxScript.src = 'vendor/xlsx.full.min.js';
+      xlsxScript.onerror = function () {
+        // 相对路径失败时回退到服务器根路径
+        var s2 = document.createElement('script');
+        s2.src = '/node_modules/xlsx/dist/xlsx.full.min.js';
+        document.head.appendChild(s2);
+      };
+      document.head.appendChild(xlsxScript);
+    }
+  </script>
   <script src="app.js"></script>
 </body>
 </html>
