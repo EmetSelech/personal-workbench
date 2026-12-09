@@ -1477,6 +1477,27 @@ if (!gotLock) {
       dataFile: dataFile()
     }));
 
+    ipcMain.handle('autostart:get', () => {
+      try {
+        const supported = process.platform === 'win32' || process.platform === 'darwin';
+        if (!supported) return { ok: true, enabled: false, supported: false };
+        const settings = app.getLoginItemSettings();
+        return { ok: true, enabled: !!settings.openAtLogin, supported: true };
+      } catch (err) {
+        return { ok: false, error: String((err && err.message) || err) };
+      }
+    });
+
+    ipcMain.handle('autostart:set', (_event, enabled) => {
+      try {
+        app.setLoginItemSettings({ openAtLogin: !!enabled, openAsHidden: false, args: [] });
+        const settings = app.getLoginItemSettings();
+        return { ok: true, enabled: !!settings.openAtLogin };
+      } catch (err) {
+        return { ok: false, error: String((err && err.message) || err) };
+      }
+    });
+
     protocol.registerFileProtocol('appimg', (request, callback) => {
       try {
         const name = decodeURIComponent(new URL(request.url).hostname);

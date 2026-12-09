@@ -91,7 +91,7 @@
       return { ok: true };
     },
     async info() {
-      return { version: '1.3.1', dataFile: 'localStorage' };
+      return { version: '1.3.2', dataFile: 'localStorage' };
     },
     async importImage() {
       return new Promise((resolve) => {
@@ -114,6 +114,12 @@
     },
     async exportMemosExcel(payload) {
       return browserExportExcel(payload);
+    },
+    async autostartGet() {
+      return { ok: true, enabled: false, supported: false };
+    },
+    async autostartSet() {
+      return { ok: false, error: '开机自启动仅在桌面应用中可用' };
     },
     async exportDoc(payload) {
       if (payload.format === 'pdf') return { ok: false, error: 'PDF 导出仅在桌面应用中可用' };
@@ -1916,6 +1922,70 @@
     $('#aiSettingsModal').classList.add('hidden');
   }
 
+  async function loadAppSettingsMeta() {
+    try {
+      const info = await api.info();
+      if (info && info.version) $('#settingsVersion').textContent = info.version;
+      if (info && info.dataFile) $('#settingsDataFile').textContent = info.dataFile;
+    } catch {
+      /* 元信息加载失败不影响主流程 */
+    }
+  }
+
+  async function refreshAutostartState() {
+    const toggle = $('#autostartToggle');
+    const hint = $('#autostartHint');
+    const row = $('#autostartRow');
+    toggle.checked = false;
+    toggle.disabled = true;
+    try {
+      const res = await api.autostartGet();
+      if (res && res.supported === false) {
+        hint.textContent = '当前环境不支持开机自启动，请在 Windows 桌面版中使用此功能。';
+        toggle.disabled = true;
+        row.style.opacity = '0.6';
+        return;
+      }
+      row.style.opacity = '';
+      toggle.disabled = false;
+      toggle.checked = !!(res && res.enabled);
+    } catch {
+      hint.textContent = '读取开机自启动状态失败，请重试。';
+      toggle.disabled = true;
+    }
+  }
+
+  async function openAppSettings() {
+    $('#appSettingsModal').classList.remove('hidden');
+    loadAppSettingsMeta();
+    refreshAutostartState();
+  }
+
+  function closeAppSettings() {
+    $('#appSettingsModal').classList.add('hidden');
+  }
+
+  async function toggleAutostart(e) {
+    const toggle = e.target;
+    const want = toggle.checked;
+    toggle.disabled = true;
+    try {
+      const res = await api.autostartSet(want);
+      if (res && res.ok) {
+        toggle.checked = !!res.enabled;
+        showToast(res.enabled ? '已开启开机自启动' : '已关闭开机自启动', '下次登录系统时生效');
+      } else {
+        toggle.checked = !want;
+        showToast('设置失败', (res && res.error) || '未知错误');
+      }
+    } catch (err) {
+      toggle.checked = !want;
+      showToast('设置失败', String(err && err.message ? err.message : err));
+    } finally {
+      toggle.disabled = false;
+    }
+  }
+
   function saveAiSettings() {
     const p = data.assistant.provider;
     p.baseUrl = $('#aiBaseUrl').value.trim();
@@ -2440,6 +2510,11 @@
       openModal(null, state.page === 'calendar' ? state.selected : todayKey());
     });
 
+    $('#appSettingsBtn').addEventListener('click', openAppSettings);
+    $('#appSettingsMask').addEventListener('click', closeAppSettings);
+    $('#appSettingsClose').addEventListener('click', closeAppSettings);
+    $('#autostartToggle').addEventListener('change', toggleAutostart);
+
     $('#calPrev').addEventListener('click', () => shiftMonth(-1));
     $('#calNext').addEventListener('click', () => shiftMonth(1));
     $('#calToday').addEventListener('click', () => {
@@ -2755,6 +2830,7 @@
         if (!$('#memoExportModal').classList.contains('hidden')) closeMemoExportModal();
         if (!$('#tableModal').classList.contains('hidden')) $('#tableModal').classList.add('hidden');
         if (!$('#aiSettingsModal').classList.contains('hidden')) closeAiSettings();
+        if (!$('#appSettingsModal').classList.contains('hidden')) closeAppSettings();
         if (!$('#aiSaveModal').classList.contains('hidden')) $('#aiSaveModal').classList.add('hidden');
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {

@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('workbench', {
   exportDoc: (payload) => ipcRenderer.invoke('doc:export', payload),
   exportTodosExcel: (payload) => ipcRenderer.invoke('todos:exportExcel', payload),
   exportMemosExcel: (payload) => ipcRenderer.invoke('memos:exportExcel', payload),
+  autostartGet: () => ipcRenderer.invoke('autostart:get'),
+  autostartSet: (enabled) => ipcRenderer.invoke('autostart:set', enabled),
   assistantChat: (payload) => ipcRenderer.invoke('assistant:chat', payload),
   assistantAbort: (requestId) => ipcRenderer.invoke('assistant:abort', requestId),
   assistantTest: (config) => ipcRenderer.invoke('assistant:test', config),

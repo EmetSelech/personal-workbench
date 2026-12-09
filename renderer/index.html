@@ -74,6 +74,7 @@
         <button class="btn btn-primary" id="btnNew">
           <span class="plus">+</span> <span id="btnNewLabel">新建待办</span>
         </button>
+        <button class="icon-btn" id="appSettingsBtn" type="button" title="应用设置" aria-label="应用设置">⚙</button>
       </header>
 
       <section class="page is-active" id="page-calendar">
@@ -636,6 +637,28 @@
         <button type="submit" class="btn btn-primary">插入</button>
       </div>
     </form>
+  </div>
+
+  <!-- 应用设置 -->
+  <div class="modal hidden" id="appSettingsModal">
+    <div class="modal-mask" id="appSettingsMask"></div>
+    <div class="modal-card ai-settings-card">
+      <h2>应用设置</h2>
+      <div class="settings-group">
+        <label class="switch-row" for="autostartToggle" id="autostartRow">
+          <input type="checkbox" id="autostartToggle" />
+          <span>开机自启动</span>
+        </label>
+        <p class="field-hint" id="autostartHint">开启后，登录 Windows 时会自动启动「个人工作台」。免安装版同样支持。</p>
+      </div>
+      <div class="settings-group">
+        <div class="settings-meta"><span>版本</span><strong id="settingsVersion">—</strong></div>
+        <div class="settings-meta"><span>数据文件</span><strong id="settingsDataFile" class="mono">—</strong></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="appSettingsClose">关闭</button>
+      </div>
+    </div>
   </div>
 
   <div class="toast" id="toast"></div>
