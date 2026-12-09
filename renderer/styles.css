@@ -712,6 +712,59 @@ ul { list-style: none; margin: 0; padding: 0; }
 .list-title.done { color: var(--ok); }
 .list-title.done em { background: var(--ok-soft); color: var(--ok); }
 
+/* ---------- 备忘录 ---------- */
+.memo-block {
+  margin: 2px 0 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px dashed var(--line);
+}
+.memo-block-head { display: flex; align-items: center; justify-content: space-between; }
+.list-title.memo { color: var(--warn); }
+.list-title.memo em { background: var(--warn-soft); color: var(--warn); }
+.memo-list { display: flex; flex-direction: column; gap: 6px; max-height: 26vh; overflow-y: auto; padding-right: 2px; }
+.memo-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: #fffdf6;
+  border: 1px solid #f4ead2;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.memo-item:hover { background: #fff8e8; border-color: #edd9ae; }
+.memo-main { flex: 1; min-width: 0; }
+.memo-title { font-size: 12.5px; font-weight: 600; line-height: 1.45; word-break: break-word; }
+.memo-content {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.memo-meta { margin-top: 3px; font-size: 10.5px; color: var(--text-3); }
+
+.cell-memo-badge {
+  position: absolute;
+  right: 5px;
+  bottom: 4px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  pointer-events: none;
+  z-index: 4;
+}
+
 .todo-list { display: flex; flex-direction: column; gap: 6px; }
 
 .todo-item {
