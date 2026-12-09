@@ -25,7 +25,7 @@ function isInstalled() {
 function runInstall(extraArgs, extraEnv) {
   return spawnSync(process.execPath, [...extraArgs, installScript], {
     cwd: root,
-    stdio: 'inherit',
+    encoding: 'utf8',
     env: { ...process.env, ...extraEnv }
   });
 }
@@ -44,8 +44,10 @@ async function extractCachedZip() {
   const sevenZip = require('7zip-bin').path7za;
   fs.rmSync(distDir, { recursive: true, force: true });
   fs.mkdirSync(distDir, { recursive: true });
-  const result = spawnSync(sevenZip, ['x', zip, `-o${distDir}`, '-y'], { stdio: 'inherit' });
-  if (result.status !== 0) throw new Error('7zip 解压 Electron 失败');
+  const result = spawnSync(sevenZip, ['x', zip, `-o${distDir}`, '-y'], { encoding: 'utf8' });
+  if (result.status !== 0) {
+    throw new Error(`7zip 解压失败: ${(result.stderr || result.stdout || '').trim()}`);
+  }
   fs.writeFileSync(pathFile, platformPath);
 }
 
@@ -54,21 +56,28 @@ async function extractCachedZip() {
   if (!fs.existsSync(electronDir)) return;
   if (isInstalled()) return;
 
+  console.log('[ensure-electron] 正在准备 Electron 运行时...');
+  const attempts = [];
+
   // 1. 先走官方安装脚本，正常网络和 Node 版本会直接成功
-  runInstall([], {});
+  const first = runInstall([], {});
   if (isInstalled()) return;
+  attempts.push((first.stderr || first.stdout || '').trim());
 
   // 2. 使用系统证书库并回退镜像重试，解决部分 Windows 证书链问题
   const mirror = process.env.ELECTRON_MIRROR || fallbackMirror;
   process.env.ELECTRON_MIRROR = mirror;
-  runInstall(['--use-system-ca'], { ELECTRON_MIRROR: mirror });
+  const second = runInstall(['--use-system-ca'], { ELECTRON_MIRROR: mirror });
   if (isInstalled()) return;
+  attempts.push((second.stderr || second.stdout || '').trim());
 
   // 3. 官方解压失败时，用 7zip 解压已经下载好的缓存包
   try {
     await extractCachedZip();
   } catch (err) {
     console.error('[ensure-electron] Electron 安装失败:', err.message);
+    const detail = attempts.filter(Boolean).join('\n').trim();
+    if (detail) console.error(detail);
     console.error('请检查网络，或设置 ELECTRON_MIRROR 后重新运行 npm ci。');
     process.exit(1);
   }
@@ -77,4 +86,5 @@ async function extractCachedZip() {
     console.error('[ensure-electron] 解压后仍未找到 Electron 可执行文件');
     process.exit(1);
   }
+  console.log('[ensure-electron] Electron 运行时已就绪。');
 })();
