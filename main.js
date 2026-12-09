@@ -1810,7 +1810,9 @@ if (!gotLock) {
       dataFile: dataFile()
     }));
 
-    const startupOptions = () => ({ path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath });
+    // macOS 的开机自启动由系统登录项管理，不接受 path 参数
+    const startupOptions = () =>
+      process.platform === 'win32' ? { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath } : {};
     const isDevelopmentMode = () => {
       const exe = path.basename(process.execPath).toLowerCase();
       return !!process.defaultApp || !app.isPackaged || exe === 'electron.exe' || exe === 'electron';

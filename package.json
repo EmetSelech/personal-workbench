@@ -9,6 +9,8 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win --publish never",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never",
     "test:sync": "node --test sync-core.test.js",
     "postinstall": "node scripts/ensure-electron.js"
   },
@@ -57,6 +59,34 @@
     },
     "portable": {
       "artifactName": "PersonalWorkbench-${version}.exe"
+    },
+    "mac": {
+      "appId": "com.molin.personalworkbench",
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "artifactName": "PersonalWorkbench-${version}-${arch}.${ext}",
+      "extendInfo": {
+        "LSApplicationCategoryType": "public.app-category.productivity"
+      }
+    },
+    "dmg": {
+      "title": "个人工作台 ${version}",
+      "artifactName": "PersonalWorkbench-${version}-${arch}.dmg"
     }
   },
   "dependencies": {
