@@ -1916,3 +1916,148 @@ body.ai-panel-open .toast { right: auto; left: 26px; }
   .chart-card { grid-column: span 2; }
   .today-card { grid-column: span 2; }
 }
+
+/* 日历备忘录与应用设置 */
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#settingsBtn svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.memo-export-btn {
+  margin-left: 4px;
+  white-space: nowrap;
+}
+
+.cal-cell {
+  position: relative;
+}
+
+.memo-mark {
+  position: absolute;
+  top: 7px;
+  left: 34px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 9px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+}
+
+.dot-memo {
+  background: var(--warn);
+}
+
+.memo-block {
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px dashed var(--line);
+}
+
+.memo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.memo-head .list-title {
+  margin: 0 0 8px;
+}
+
+.list-title.memo {
+  color: var(--warn);
+}
+
+.list-title.memo em {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.memo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.memo-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 9px;
+  border-radius: 11px;
+  background: var(--warn-soft);
+  border: 1px solid var(--line);
+}
+
+.memo-main {
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.memo-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.memo-note {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-3);
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.memo-time {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--warn);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.memo-del {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.memo-del:hover {
+  background: var(--card);
+  color: var(--danger, #e05b5b);
+}

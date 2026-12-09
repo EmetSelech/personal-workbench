@@ -33,9 +33,9 @@
   const localApi = {
     async load() {
       try {
-        return JSON.parse(localStorage.getItem(LS_KEY)) || { version: 1, theme: 'blue', todos: [], docs: [], docCategories: [], notified: {} };
+        return JSON.parse(localStorage.getItem(LS_KEY)) || { version: 1, theme: 'blue', todos: [], memos: [], docs: [], docCategories: [], notified: {} };
       } catch {
-        return { version: 1, theme: 'blue', todos: [], docs: [], docCategories: [], notified: {} };
+        return { version: 1, theme: 'blue', todos: [], memos: [], docs: [], docCategories: [], notified: {} };
       }
     },
     async save(next) {
@@ -43,7 +43,7 @@
       return { ok: true };
     },
     async info() {
-      return { version: '1.3.0', dataFile: 'localStorage' };
+      return { version: '1.4.0', dataFile: 'localStorage' };
     },
     async importImage() {
       return new Promise((resolve) => {
@@ -63,6 +63,15 @@
     },
     async exportTodosExcel() {
       return { ok: false, error: 'Excel 导出仅在桌面应用中可用' };
+    },
+    async exportMemosExcel() {
+      return { ok: false, error: 'Excel 导出仅在桌面应用中可用' };
+    },
+    async getStartup() {
+      return { ok: false, packaged: false, supported: false, openAtLogin: false };
+    },
+    async setStartup() {
+      return { ok: false, packaged: false, supported: false, openAtLogin: false, error: '仅桌面应用可用' };
     },
     async exportDoc(payload) {
       if (payload.format === 'pdf') return { ok: false, error: 'PDF 导出仅在桌面应用中可用' };
@@ -147,7 +156,7 @@
     };
   }
 
-  let data = { version: 1, theme: 'blue', todos: [], docs: [], docCategories: [], notified: {}, assistant: defaultAssistant() };
+  let data = { version: 1, theme: 'blue', todos: [], memos: [], docs: [], docCategories: [], notified: {}, assistant: defaultAssistant() };
   let saveTimer = null;
   let aiBusy = false;
   let deferredPersist = false;
@@ -180,6 +189,7 @@
       version: 1,
       theme: data.theme || 'blue',
       todos: data.todos,
+      memos: data.memos || [],
       docs: data.docs || [],
       docCategories: data.docCategories || [],
       notified: data.notified || {},
@@ -263,6 +273,44 @@
   };
 
   const todosOn = (key) => data.todos.filter((t) => t.date === key);
+
+  function sortMemos(a, b) {
+    return (
+      String(a.time || '99:99').localeCompare(String(b.time || '99:99')) ||
+      String(a.createdAt || '').localeCompare(String(b.createdAt || ''))
+    );
+  }
+
+  const memosOn = (key) => (data.memos || []).filter((m) => m.date === key).sort(sortMemos);
+
+  function memosInRange(scope, anchor) {
+    const { start, end } = rangeFor(scope, anchor);
+    return (data.memos || [])
+      .filter((m) => m.date >= start && m.date <= end)
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)) || sortMemos(a, b));
+  }
+
+  function buildMemoExportRows(list) {
+    return list.map((m, i) => ({
+      序号: i + 1,
+      日期: m.date,
+      星期: WEEK_CN[parseKey(m.date).getDay()],
+      时间: m.time || '',
+      标题: m.title,
+      内容: m.note || '',
+      创建时间: m.createdAt ? String(m.createdAt).replace('T', ' ').slice(0, 16) : ''
+    }));
+  }
+
+  const memoItemHtml = (m) => `
+    <li class="memo-item" data-id="${escapeHtml(m.id)}">
+      <div class="memo-main" data-act="edit">
+        <div class="memo-title">${escapeHtml(m.title)}</div>
+        ${m.note ? `<div class="memo-note">${escapeHtml(m.note)}</div>` : ''}
+      </div>
+      ${m.time ? `<span class="memo-time">${escapeHtml(m.time)}</span>` : ''}
+      <button class="memo-del" data-act="delete" title="删除">×</button>
+    </li>`;
 
   const fmtCnDate = (key) => {
     const d = parseKey(key);
@@ -499,6 +547,11 @@
       deadlineMap[key].push(t);
     }
 
+    const memoCounts = {};
+    for (const m of data.memos || []) {
+      if (m && m.date) memoCounts[m.date] = (memoCounts[m.date] || 0) + 1;
+    }
+
     for (let i = 0; i < 42; i++) {
       const d = dayDates[i];
       const key = dayKeys[i];
@@ -530,10 +583,15 @@
       const dlFlag = dl
         ? `<span class="deadline-flag ${isOverdue(dl) ? 'is-overdue' : ''} ${dl.done ? 'is-done' : ''}" title="截止 ${escapeHtml(deadlineText(dl.deadline))}">截止</span>`
         : '';
+      const memoCount = memoCounts[key] || 0;
+      const memoMark = memoCount
+        ? `<span class="memo-mark" title="${memoCount} 条备忘录">${memoCount > 1 ? memoCount : '•'}</span>`
+        : '';
 
       html.push(
         `<div class="${cls.join(' ')}" data-date="${key}"${laneStyle}>
            <div class="cal-num">${d.getDate()}</div>
+           ${memoMark}
            ${dlFlag}
            <div class="cell-items">${itemsHtml}</div>
            ${more}
@@ -601,6 +659,11 @@
     $('#dayDoneCount').textContent = done.length;
     $('#dayPendingEmpty').style.display = pending.length ? 'none' : '';
     $('#dayDoneEmpty').style.display = done.length ? 'none' : '';
+
+    const memos = memosOn(key);
+    $('#dayMemoCount').textContent = memos.length;
+    $('#dayMemoList').innerHTML = memos.map(memoItemHtml).join('');
+    $('#dayMemoEmpty').style.display = memos.length ? 'none' : '';
   }
 
   /* ---------------- 渲染：待办页 ---------------- */
@@ -748,6 +811,62 @@
     if (res?.ok) {
       closeExportModal();
       showToast('已导出 Excel', res.filePath || fileName);
+    } else if (!res?.canceled) {
+      showToast('导出失败', res?.error || '未知错误');
+    }
+  }
+
+  /* ---------------- 导出日历备忘录 ---------------- */
+  const memoExportState = { scope: 'day', anchor: todayKey() };
+
+  function openMemoExportModal() {
+    memoExportState.scope = 'day';
+    memoExportState.anchor = todayKey();
+    $('#memoExportDate').value = memoExportState.anchor;
+    document.querySelectorAll('#memoExportScope button').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.scope === 'day');
+    });
+    updateMemoExportSummary();
+    $('#memoExportModal').classList.remove('hidden');
+  }
+
+  function closeMemoExportModal() {
+    $('#memoExportModal').classList.add('hidden');
+  }
+
+  function updateMemoExportSummary() {
+    const { label } = rangeFor(memoExportState.scope, memoExportState.anchor);
+    const list = memosInRange(memoExportState.scope, memoExportState.anchor);
+    $('#memoExportSummary').innerHTML = `导出范围：<strong>${label}</strong><br>共 <strong>${list.length}</strong> 条备忘录`;
+    $('#memoExportConfirm').disabled = list.length === 0;
+  }
+
+  async function submitMemoExport() {
+    const list = memosInRange(memoExportState.scope, memoExportState.anchor);
+    if (!list.length) {
+      showToast('没有可导出的备忘录');
+      return;
+    }
+    const { start, end } = rangeFor(memoExportState.scope, memoExportState.anchor);
+    const suffix =
+      memoExportState.scope === 'day'
+        ? memoExportState.anchor
+        : memoExportState.scope === 'week'
+          ? `${start}_至_${end}`
+          : memoExportState.scope === 'month'
+            ? start.slice(0, 7)
+            : start.slice(0, 4);
+    const fileName = `日历备忘录_${suffix}`;
+    const rows = buildMemoExportRows(list);
+    const res = await api.exportMemosExcel({
+      fileName,
+      rows,
+      header: Object.keys(rows[0]),
+      colWidths: [6, 12, 8, 8, 32, 50, 18]
+    });
+    if (res?.ok) {
+      closeMemoExportModal();
+      showToast('已导出备忘录 Excel', res.filePath || fileName);
     } else if (!res?.canceled) {
       showToast('导出失败', res?.error || '未知错误');
     }
@@ -2143,6 +2262,128 @@
     renderAll();
   }
 
+  /* ---------------- 备忘录弹窗 ---------------- */
+  let editingMemoId = null;
+
+  function openMemoModal(memo, presetDate) {
+    editingMemoId = memo ? memo.id : null;
+    $('#memoModalTitle').textContent = memo ? '编辑备忘录' : '新建备忘录';
+    $('#memoDate').value = memo ? memo.date : presetDate || state.selected || todayKey();
+    $('#memoTime').value = memo ? memo.time || '' : '';
+    $('#memoTitle').value = memo ? memo.title : '';
+    $('#memoNote').value = memo ? memo.note || '' : '';
+    $('#memoModal').classList.remove('hidden');
+    setTimeout(() => $('#memoTitle').focus(), 30);
+  }
+
+  function closeMemoModal() {
+    $('#memoModal').classList.add('hidden');
+    editingMemoId = null;
+  }
+
+  function submitMemo(event) {
+    event.preventDefault();
+    const title = $('#memoTitle').value.trim();
+    const date = $('#memoDate').value;
+    if (!title || !date) {
+      showToast('请填写备忘录标题和日期');
+      return;
+    }
+    const payload = {
+      date,
+      time: $('#memoTime').value,
+      title,
+      note: $('#memoNote').value.trim()
+    };
+    data.memos = data.memos || [];
+    if (editingMemoId) {
+      const memo = data.memos.find((m) => m.id === editingMemoId);
+      if (memo) Object.assign(memo, payload, { updatedAt: new Date().toISOString() });
+      showToast('已保存备忘录', title);
+    } else {
+      data.memos.push({
+        id: uid(),
+        ...payload,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      });
+      showToast('已添加备忘录', `${date} ${title}`);
+      state.selected = date;
+      const d = parseKey(date);
+      state.view = { y: d.getFullYear(), m: d.getMonth() };
+    }
+    closeMemoModal();
+    persist();
+    renderAll();
+  }
+
+  function deleteMemo(id) {
+    data.memos = data.memos || [];
+    const index = data.memos.findIndex((m) => m.id === id);
+    if (index < 0) return;
+    const [memo] = data.memos.splice(index, 1);
+    persist();
+    renderAll();
+    showToast('已删除备忘录', memo.title);
+  }
+
+  /* ---------------- 应用设置 ---------------- */
+  async function openSettings() {
+    $('#settingsModal').classList.remove('hidden');
+    const toggle = $('#startupToggle');
+    const hint = $('#startupHint');
+    toggle.checked = false;
+    toggle.disabled = true;
+    hint.textContent = '正在读取系统设置...';
+    try {
+      const res = await api.getStartup();
+      if (!res?.supported) {
+        hint.textContent =
+          res?.packaged === false ? '开发模式下不可用，安装打包版本后生效。' : '当前系统不支持开机自启动。';
+        return;
+      }
+      toggle.checked = !!res.openAtLogin;
+      toggle.disabled = false;
+      hint.textContent = res.openAtLogin
+        ? '已开启：登录 Windows 后会自动启动个人工作台。'
+        : '已关闭：登录 Windows 后不会自动启动。';
+    } catch (err) {
+      hint.textContent = `读取失败：${err.message || err}`;
+    }
+  }
+
+  function closeSettings() {
+    $('#settingsModal').classList.add('hidden');
+  }
+
+  async function toggleStartup() {
+    const toggle = $('#startupToggle');
+    const hint = $('#startupHint');
+    const enabled = toggle.checked;
+    toggle.disabled = true;
+    hint.textContent = '正在保存...';
+    try {
+      const res = await api.setStartup(enabled);
+      if (!res?.ok) {
+        toggle.checked = !enabled;
+        hint.textContent = res?.error || '设置失败';
+        showToast('设置失败', res?.error || '');
+        return;
+      }
+      toggle.checked = !!res.openAtLogin;
+      hint.textContent = res.openAtLogin
+        ? '已开启：登录 Windows 后会自动启动个人工作台。'
+        : '已关闭：登录 Windows 后不会自动启动。';
+      showToast(res.openAtLogin ? '已开启开机自启动' : '已关闭开机自启动', '');
+    } catch (err) {
+      toggle.checked = !enabled;
+      hint.textContent = '设置失败';
+      showToast('设置失败', String(err.message || err));
+    } finally {
+      toggle.disabled = false;
+    }
+  }
+
   /* ---------------- 提醒（浏览器模式） ---------------- */
   function checkLocalReminders() {
     if (isElectron) return;
@@ -2228,6 +2469,7 @@
       state.selected = todayKey();
       renderCalendar();
     });
+    $('#calExportBtn').addEventListener('click', openMemoExportModal);
 
     $('#calGrid').addEventListener('click', (e) => {
       const bar = e.target.closest('.period-bar');
@@ -2255,6 +2497,7 @@
     });
 
     $('#dayAddBtn').addEventListener('click', () => openModal(null, state.selected));
+    $('#dayMemoAddBtn').addEventListener('click', () => openMemoModal(null, state.selected));
     $('#quickAddForm').addEventListener('submit', (e) => {
       e.preventDefault();
       addQuickTodo();
@@ -2274,6 +2517,19 @@
     $('#dayPendingList').addEventListener('click', delegateTodo);
     $('#dayDoneList').addEventListener('click', delegateTodo);
     $('#todosList').addEventListener('click', delegateTodo);
+
+    const delegateMemo = (e) => {
+      const btn = e.target.closest('[data-act]');
+      if (!btn) return;
+      const item = e.target.closest('[data-id]');
+      if (!item) return;
+      e.stopPropagation();
+      const memo = (data.memos || []).find((m) => m.id === item.dataset.id);
+      if (!memo) return;
+      if (btn.dataset.act === 'delete') deleteMemo(memo.id);
+      else if (btn.dataset.act === 'edit') openMemoModal(memo);
+    };
+    $('#dayMemoList').addEventListener('click', delegateMemo);
 
     $('#filters').addEventListener('click', (e) => {
       const chip = e.target.closest('.chip');
@@ -2309,6 +2565,26 @@
     $('#exportForm').addEventListener('submit', (e) => {
       e.preventDefault();
       submitExport();
+    });
+
+    $('#memoExportMask').addEventListener('click', closeMemoExportModal);
+    $('#memoExportCancel').addEventListener('click', closeMemoExportModal);
+    $('#memoExportScope').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-scope]');
+      if (!btn) return;
+      memoExportState.scope = btn.dataset.scope;
+      document.querySelectorAll('#memoExportScope button').forEach((b) => b.classList.toggle('is-active', b === btn));
+      updateMemoExportSummary();
+    });
+    $('#memoExportDate').addEventListener('change', () => {
+      const value = $('#memoExportDate').value;
+      if (!value) return;
+      memoExportState.anchor = value;
+      updateMemoExportSummary();
+    });
+    $('#memoExportForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      submitMemoExport();
     });
 
     $('#pagerPrev').addEventListener('click', () => {
@@ -2492,9 +2768,21 @@
     $('#todoForm').addEventListener('submit', submitModal);
     $('#btnCancel').addEventListener('click', closeModal);
     $('#modalMask').addEventListener('click', closeModal);
+
+    $('#memoForm').addEventListener('submit', submitMemo);
+    $('#memoCancel').addEventListener('click', closeMemoModal);
+    $('#memoMask').addEventListener('click', closeMemoModal);
+
+    $('#settingsBtn').addEventListener('click', openSettings);
+    $('#settingsMask').addEventListener('click', closeSettings);
+    $('#settingsClose').addEventListener('click', closeSettings);
+    $('#startupToggle').addEventListener('change', toggleStartup);
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         if (!$('#modal').classList.contains('hidden')) closeModal();
+        if (!$('#memoModal').classList.contains('hidden')) closeMemoModal();
+        if (!$('#memoExportModal').classList.contains('hidden')) closeMemoExportModal();
+        if (!$('#settingsModal').classList.contains('hidden')) closeSettings();
         if (!$('#tableModal').classList.contains('hidden')) $('#tableModal').classList.add('hidden');
         if (!$('#aiSettingsModal').classList.contains('hidden')) closeAiSettings();
         if (!$('#aiSaveModal').classList.contains('hidden')) $('#aiSaveModal').classList.add('hidden');
@@ -2525,6 +2813,7 @@
         version: 1,
         theme: ['blue', 'khaki', 'mint'].includes(loaded?.theme) ? loaded.theme : 'blue',
         todos: Array.isArray(loaded?.todos) ? loaded.todos : [],
+        memos: Array.isArray(loaded?.memos) ? loaded.memos : [],
         docs: Array.isArray(loaded?.docs) ? loaded.docs : [],
         docCategories: Array.isArray(loaded?.docCategories) ? loaded.docCategories : [],
         notified: loaded?.notified || {},

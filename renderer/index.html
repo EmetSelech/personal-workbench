@@ -71,9 +71,14 @@
           <h1 id="pageTitle">日历</h1>
           <p class="page-sub" id="pageSub"></p>
         </div>
-        <button class="btn btn-primary" id="btnNew">
-          <span class="plus">+</span> <span id="btnNewLabel">新建待办</span>
-        </button>
+        <div class="topbar-actions">
+          <button class="icon-btn" id="settingsBtn" title="应用设置" aria-label="应用设置">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></svg>
+          </button>
+          <button class="btn btn-primary" id="btnNew">
+            <span class="plus">+</span> <span id="btnNewLabel">新建待办</span>
+          </button>
+        </div>
       </header>
 
       <section class="page is-active" id="page-calendar">
@@ -85,6 +90,7 @@
                 <button class="icon-btn" id="calPrev" title="上个月" aria-label="上个月">‹</button>
                 <button class="text-btn" id="calToday">今天</button>
                 <button class="icon-btn" id="calNext" title="下个月" aria-label="下个月">›</button>
+                <button class="text-btn memo-export-btn" id="calExportBtn" title="导出日历备忘录">导出</button>
               </div>
             </div>
             <div class="cal-weekdays">
@@ -95,6 +101,7 @@
               <span><i class="dot dot-todo"></i>有待办</span>
               <span><i class="dot dot-done"></i>全部完成</span>
               <span><i class="dot dot-overdue"></i>有逾期</span>
+              <span><i class="dot dot-memo"></i>有备忘录</span>
             </div>
           </div>
 
@@ -124,6 +131,14 @@
             </form>
 
             <div class="day-lists">
+              <div class="list-block memo-block">
+                <div class="memo-head">
+                  <h3 class="list-title memo">备忘录 <em id="dayMemoCount">0</em></h3>
+                  <button class="text-btn" id="dayMemoAddBtn" type="button">+ 添加</button>
+                </div>
+                <ul class="memo-list" id="dayMemoList"></ul>
+                <div class="empty" id="dayMemoEmpty">这一天还没有备忘录</div>
+              </div>
               <div class="list-block">
                 <h3 class="list-title">待完成 <em id="dayPendingCount">0</em></h3>
                 <ul class="todo-list" id="dayPendingList"></ul>
@@ -556,6 +571,78 @@
         <button type="submit" class="btn btn-primary" id="exportConfirm">导出 Excel</button>
       </div>
     </form>
+  </div>
+
+  <div class="modal hidden" id="memoModal">
+    <div class="modal-mask" id="memoMask"></div>
+    <form class="modal-card small" id="memoForm">
+      <h2 id="memoModalTitle">新建备忘录</h2>
+      <p class="modal-sub">记录日历上的零散事项，导出时与待办清单相互独立</p>
+      <div class="field-row">
+        <label class="field">
+          <span>日期</span>
+          <input type="date" id="memoDate" required />
+        </label>
+        <label class="field">
+          <span>时间（可选）</span>
+          <input type="time" id="memoTime" />
+        </label>
+      </div>
+      <label class="field">
+        <span>标题</span>
+        <input type="text" id="memoTitle" maxlength="120" placeholder="例如：整理季度复盘材料" required />
+      </label>
+      <label class="field">
+        <span>内容</span>
+        <textarea id="memoNote" rows="4" maxlength="3000" placeholder="补充说明（可选）"></textarea>
+      </label>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="memoCancel">取消</button>
+        <button type="submit" class="btn btn-primary" id="memoSave">保存</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="modal hidden" id="memoExportModal">
+    <div class="modal-mask" id="memoExportMask"></div>
+    <form class="modal-card small" id="memoExportForm">
+      <h2>导出日历备忘录</h2>
+      <p class="modal-sub">仅导出备忘录，与待办清单导出相互独立</p>
+      <div class="field">
+        <span>导出范围</span>
+        <div class="segmented" id="memoExportScope">
+          <button type="button" data-scope="day" class="is-active">按日</button>
+          <button type="button" data-scope="week">按周</button>
+          <button type="button" data-scope="month">按月</button>
+          <button type="button" data-scope="year">按年</button>
+        </div>
+      </div>
+      <label class="field">
+        <span>基准日期</span>
+        <input type="date" id="memoExportDate" required />
+      </label>
+      <div class="export-summary" id="memoExportSummary"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="memoExportCancel">取消</button>
+        <button type="submit" class="btn btn-primary" id="memoExportConfirm">导出 Excel</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="modal hidden" id="settingsModal">
+    <div class="modal-mask" id="settingsMask"></div>
+    <div class="modal-card small">
+      <h2>应用设置</h2>
+      <p class="modal-sub">通用设置，修改后立即生效</p>
+      <label class="switch-row">
+        <input type="checkbox" id="startupToggle" />
+        <span>开机时自动启动个人工作台</span>
+      </label>
+      <p class="field-hint" id="startupHint">正在读取系统设置...</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="settingsClose">关闭</button>
+      </div>
+    </div>
   </div>
 
   <div class="modal hidden" id="tableModal">
