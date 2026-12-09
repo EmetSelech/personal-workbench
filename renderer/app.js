@@ -821,7 +821,7 @@
 
   function openMemoExportModal() {
     memoExportState.scope = 'day';
-    memoExportState.anchor = todayKey();
+    memoExportState.anchor = state.selected || todayKey();
     $('#memoExportDate').value = memoExportState.anchor;
     document.querySelectorAll('#memoExportScope button').forEach((b) => {
       b.classList.toggle('is-active', b.dataset.scope === 'day');
