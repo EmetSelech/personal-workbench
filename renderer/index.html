@@ -82,6 +82,10 @@
             <div class="cal-head">
               <div class="cal-month" id="calMonth">2026 年 12 月</div>
               <div class="cal-tools">
+                <button class="btn btn-ghost export-btn" id="calExportMemos" type="button">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11M7 9l5 5 5-5M4 18v2h16v-2"/></svg>
+                  导出备忘录
+                </button>
                 <button class="icon-btn" id="calPrev" title="上个月" aria-label="上个月">‹</button>
                 <button class="text-btn" id="calToday">今天</button>
                 <button class="icon-btn" id="calNext" title="下个月" aria-label="下个月">›</button>
@@ -95,6 +99,7 @@
               <span><i class="dot dot-todo"></i>有待办</span>
               <span><i class="dot dot-done"></i>全部完成</span>
               <span><i class="dot dot-overdue"></i>有逾期</span>
+              <span><i class="dot dot-memo"></i>有备忘录</span>
             </div>
           </div>
 
@@ -133,6 +138,14 @@
                 <h3 class="list-title done">已完成 <em id="dayDoneCount">0</em></h3>
                 <ul class="todo-list" id="dayDoneList"></ul>
                 <div class="empty" id="dayDoneEmpty">暂无已完成事项</div>
+              </div>
+              <div class="list-block memo-block">
+                <h3 class="list-title memo">
+                  备忘录 <em id="dayMemoCount">0</em>
+                  <button type="button" class="text-btn memo-add" id="dayMemoAdd">+ 添加</button>
+                </h3>
+                <ul class="memo-list" id="dayMemoList"></ul>
+                <div class="empty" id="dayMemoEmpty">这一天还没有备忘录</div>
               </div>
             </div>
           </aside>
@@ -575,6 +588,55 @@
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost" id="tableCancel">取消</button>
         <button type="submit" class="btn btn-primary">插入</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="modal hidden" id="memoModal">
+    <div class="modal-mask" id="memoMask"></div>
+    <form class="modal-card small" id="memoForm">
+      <h2 id="memoModalTitle">新建备忘录</h2>
+      <label class="field">
+        <span>日期</span>
+        <input type="date" id="memoDate" required />
+      </label>
+      <label class="field">
+        <span>标题</span>
+        <input type="text" id="memoTitle" maxlength="120" placeholder="备忘录标题" required />
+      </label>
+      <label class="field">
+        <span>内容</span>
+        <textarea id="memoContent" rows="5" maxlength="2000" placeholder="记录想法、会议要点、灵感……"></textarea>
+      </label>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="memoCancel">取消</button>
+        <button type="submit" class="btn btn-primary">保存</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="modal hidden" id="memoExportModal">
+    <div class="modal-mask" id="memoExportMask"></div>
+    <form class="modal-card small" id="memoExportForm">
+      <h2>导出备忘录</h2>
+      <p class="modal-sub">按日期范围筛选，导出为 Excel 工作簿</p>
+      <div class="field">
+        <span>导出范围</span>
+        <div class="segmented" id="memoExportScope">
+          <button type="button" data-scope="day">按日</button>
+          <button type="button" data-scope="week">按周</button>
+          <button type="button" data-scope="month" class="is-active">按月</button>
+          <button type="button" data-scope="year">按年</button>
+        </div>
+      </div>
+      <label class="field">
+        <span>基准日期</span>
+        <input type="date" id="memoExportDate" required />
+      </label>
+      <div class="export-summary" id="memoExportSummary"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="memoExportCancel">取消</button>
+        <button type="submit" class="btn btn-primary" id="memoExportConfirm">导出 Excel</button>
       </div>
     </form>
   </div>

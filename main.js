@@ -91,7 +91,18 @@ function normalizeAssistant(raw) {
 }
 
 function defaultData() {
-  return { version: 1, theme: 'blue', todos: [], docs: [], docCategories: [], notified: {}, assistant: defaultAssistant() };
+  return { version: 1, theme: 'blue', todos: [], memos: [], docs: [], docCategories: [], notified: {}, assistant: defaultAssistant() };
+}
+
+function normalizeMemo(m) {
+  return {
+    id: String(m.id || Date.now() + Math.random()),
+    date: normDate(m.date, localDateKey()),
+    title: String(m.title || '未命名备忘录').slice(0, 200),
+    content: typeof m.content === 'string' ? m.content.slice(0, 5000) : '',
+    createdAt: typeof m.createdAt === 'string' ? m.createdAt : new Date().toISOString(),
+    updatedAt: typeof m.updatedAt === 'string' ? m.updatedAt : new Date().toISOString()
+  };
 }
 
 function normalizeDoc(d) {
@@ -108,6 +119,7 @@ function normalizeDoc(d) {
 function normalize(raw) {
   if (!raw || typeof raw !== 'object') return defaultData();
   const todos = Array.isArray(raw.todos) ? raw.todos : [];
+  const memos = Array.isArray(raw.memos) ? raw.memos : [];
   const docs = Array.isArray(raw.docs) ? raw.docs : [];
   const cats = Array.isArray(raw.docCategories) ? raw.docCategories : [];
   const docCategories = cats
@@ -137,6 +149,9 @@ function normalize(raw) {
         doneAt: typeof t.doneAt === 'string' ? t.doneAt : null,
         createdAt: typeof t.createdAt === 'string' ? t.createdAt : new Date().toISOString()
       })),
+    memos: memos
+      .filter((m) => m && typeof m === 'object' && (typeof m.title === 'string' || typeof m.content === 'string'))
+      .map(normalizeMemo),
     docs: docs.filter((d) => d && typeof d === 'object').map(normalizeDoc),
     docCategories,
     notified: raw.notified && typeof raw.notified === 'object' ? raw.notified : {},
@@ -226,6 +241,35 @@ function buildWordHtml(title, bodyHtml) {
 function safeFileName(name) {
   const cleaned = String(name || '文档').replace(/[\\/:*?"<>|\r\n]/g, '_').trim().slice(0, 80);
   return cleaned || '文档';
+}
+
+async function exportRowsExcel(payload, opts = {}) {
+  try {
+    const rows = Array.isArray(payload?.rows) ? payload.rows : [];
+    if (!rows.length) return { ok: false, error: '没有可导出的内容' };
+    const header = Array.isArray(payload?.header) && payload.header.length ? payload.header : Object.keys(rows[0]);
+    const colWidths = Array.isArray(payload?.colWidths) ? payload.colWidths : [];
+    const baseName = safeFileName(payload?.fileName || opts.sheetName || '导出');
+    const sheetName = opts.sheetName || 'Sheet1';
+
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: opts.dialogTitle || '导出 Excel',
+      defaultPath: path.join(app.getPath('documents'), `${baseName}.xlsx`),
+      filters: [{ name: 'Excel 工作簿', extensions: ['xlsx'] }]
+    });
+    if (canceled || !filePath) return { ok: false, canceled: true };
+
+    const ws = XLSX.utils.json_to_sheet(rows, { header });
+    ws['!cols'] = header.map((_, i) => ({ wch: colWidths[i] || 16 }));
+    if (ws['!ref']) ws['!autofilter'] = { ref: ws['!ref'] };
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+    XLSX.writeFile(wb, filePath, { bookType: 'xlsx', compression: true });
+    return { ok: true, filePath };
+  } catch (err) {
+    console.error('导出 Excel 失败:', err);
+    return { ok: false, error: String(err.message || err) };
+  }
 }
 
 // 通过隐藏窗口把导出用 HTML 渲染成 PDF
@@ -1529,33 +1573,13 @@ if (!gotLock) {
       }
     });
 
-    ipcMain.handle('todos:exportExcel', async (_event, payload) => {
-      try {
-        const rows = Array.isArray(payload?.rows) ? payload.rows : [];
-        if (!rows.length) return { ok: false, error: '没有可导出的待办' };
-        const header = Array.isArray(payload?.header) && payload.header.length ? payload.header : Object.keys(rows[0]);
-        const colWidths = Array.isArray(payload?.colWidths) ? payload.colWidths : [];
-        const baseName = safeFileName(payload?.fileName || '待办清单');
+    ipcMain.handle('todos:exportExcel', (_event, payload) =>
+      exportRowsExcel(payload, { sheetName: '待办清单', dialogTitle: '导出待办清单' })
+    );
 
-        const { canceled, filePath } = await dialog.showSaveDialog(win, {
-          title: '导出待办清单',
-          defaultPath: path.join(app.getPath('documents'), `${baseName}.xlsx`),
-          filters: [{ name: 'Excel 工作簿', extensions: ['xlsx'] }]
-        });
-        if (canceled || !filePath) return { ok: false, canceled: true };
-
-        const ws = XLSX.utils.json_to_sheet(rows, { header });
-        ws['!cols'] = header.map((_, i) => ({ wch: colWidths[i] || 16 }));
-        if (ws['!ref']) ws['!autofilter'] = { ref: ws['!ref'] };
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, '待办清单');
-        XLSX.writeFile(wb, filePath, { bookType: 'xlsx', compression: true });
-        return { ok: true, filePath };
-      } catch (err) {
-        console.error('导出待办失败:', err);
-        return { ok: false, error: String(err.message || err) };
-      }
-    });
+    ipcMain.handle('memos:exportExcel', (_event, payload) =>
+      exportRowsExcel(payload, { sheetName: '备忘录', dialogTitle: '导出备忘录' })
+    );
 
     ipcMain.handle('assistant:chat', async (event, payload) => {
       const requestId = String(payload?.requestId || uidMain());

@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('workbench', {
   saveImage: (bytes, ext, name) => ipcRenderer.invoke('image:save', { bytes, ext, name }),
   exportDoc: (payload) => ipcRenderer.invoke('doc:export', payload),
   exportTodosExcel: (payload) => ipcRenderer.invoke('todos:exportExcel', payload),
+  exportMemosExcel: (payload) => ipcRenderer.invoke('memos:exportExcel', payload),
   assistantChat: (payload) => ipcRenderer.invoke('assistant:chat', payload),
   assistantAbort: (requestId) => ipcRenderer.invoke('assistant:abort', requestId),
   assistantTest: (config) => ipcRenderer.invoke('assistant:test', config),

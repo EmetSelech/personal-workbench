@@ -33,9 +33,9 @@
   const localApi = {
     async load() {
       try {
-        return JSON.parse(localStorage.getItem(LS_KEY)) || { version: 1, theme: 'blue', todos: [], docs: [], docCategories: [], notified: {} };
+        return JSON.parse(localStorage.getItem(LS_KEY)) || { version: 1, theme: 'blue', todos: [], memos: [], docs: [], docCategories: [], notified: {} };
       } catch {
-        return { version: 1, theme: 'blue', todos: [], docs: [], docCategories: [], notified: {} };
+        return { version: 1, theme: 'blue', todos: [], memos: [], docs: [], docCategories: [], notified: {} };
       }
     },
     async save(next) {
@@ -62,6 +62,9 @@
       });
     },
     async exportTodosExcel() {
+      return { ok: false, error: 'Excel 导出仅在桌面应用中可用' };
+    },
+    async exportMemosExcel() {
       return { ok: false, error: 'Excel 导出仅在桌面应用中可用' };
     },
     async exportDoc(payload) {
@@ -147,7 +150,7 @@
     };
   }
 
-  let data = { version: 1, theme: 'blue', todos: [], docs: [], docCategories: [], notified: {}, assistant: defaultAssistant() };
+  let data = { version: 1, theme: 'blue', todos: [], memos: [], docs: [], docCategories: [], notified: {}, assistant: defaultAssistant() };
   let saveTimer = null;
   let aiBusy = false;
   let deferredPersist = false;
@@ -180,6 +183,7 @@
       version: 1,
       theme: data.theme || 'blue',
       todos: data.todos,
+      memos: data.memos || [],
       docs: data.docs || [],
       docCategories: data.docCategories || [],
       notified: data.notified || {},
@@ -264,6 +268,11 @@
 
   const todosOn = (key) => data.todos.filter((t) => t.date === key);
 
+  const memosOn = (key) =>
+    (data.memos || [])
+      .filter((m) => m.date === key)
+      .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+
   const fmtCnDate = (key) => {
     const d = parseKey(key);
     return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
@@ -337,6 +346,31 @@
         提醒时间: t.time || '',
         备注: t.note || '',
         完成时间: t.doneAt ? String(t.doneAt).replace('T', ' ').slice(0, 16) : ''
+      };
+    });
+  }
+
+  function memosInRange(scope, anchor) {
+    const { start, end } = rangeFor(scope, anchor);
+    return (data.memos || [])
+      .filter((m) => m.date && m.date >= start && m.date <= end)
+      .sort((a, b) => {
+        if (a.date !== b.date) return a.date.localeCompare(b.date);
+        return (a.createdAt || '').localeCompare(b.createdAt || '');
+      });
+  }
+
+  function buildMemoExportRows(list) {
+    return list.map((m, index) => {
+      const d = parseKey(m.date);
+      return {
+        序号: index + 1,
+        日期: m.date,
+        星期: WEEK_CN[d.getDay()],
+        标题: m.title,
+        内容: m.content || '',
+        创建时间: m.createdAt ? String(m.createdAt).replace('T', ' ').slice(0, 16) : '',
+        更新时间: m.updatedAt ? String(m.updatedAt).replace('T', ' ').slice(0, 16) : ''
       };
     });
   }
@@ -499,6 +533,12 @@
       deadlineMap[key].push(t);
     }
 
+    const memoMap = {};
+    for (const m of data.memos || []) {
+      if (!m.date) continue;
+      memoMap[m.date] = (memoMap[m.date] || 0) + 1;
+    }
+
     for (let i = 0; i < 42; i++) {
       const d = dayDates[i];
       const key = dayKeys[i];
@@ -530,6 +570,10 @@
       const dlFlag = dl
         ? `<span class="deadline-flag ${isOverdue(dl) ? 'is-overdue' : ''} ${dl.done ? 'is-done' : ''}" title="截止 ${escapeHtml(deadlineText(dl.deadline))}">截止</span>`
         : '';
+      const memoCount = memoMap[key] || 0;
+      const memoFlag = memoCount
+        ? `<span class="memo-flag" title="${memoCount} 条备忘录">记${memoCount}</span>`
+        : '';
 
       html.push(
         `<div class="${cls.join(' ')}" data-date="${key}"${laneStyle}>
@@ -537,6 +581,7 @@
            ${dlFlag}
            <div class="cell-items">${itemsHtml}</div>
            ${more}
+           ${memoFlag}
          </div>`
       );
     }
@@ -601,6 +646,22 @@
     $('#dayDoneCount').textContent = done.length;
     $('#dayPendingEmpty').style.display = pending.length ? 'none' : '';
     $('#dayDoneEmpty').style.display = done.length ? 'none' : '';
+
+    const memos = memosOn(key);
+    $('#dayMemoList').innerHTML = memos
+      .map(
+        (m) => `
+        <li class="memo-item" data-memo-id="${escapeHtml(m.id)}">
+          <div class="memo-main">
+            <div class="memo-title" data-memo-act="edit">${escapeHtml(m.title)}</div>
+            ${m.content ? `<div class="memo-content">${escapeHtml(m.content)}</div>` : ''}
+          </div>
+          <button class="todo-del" data-memo-act="delete" title="删除">×</button>
+        </li>`
+      )
+      .join('');
+    $('#dayMemoCount').textContent = memos.length;
+    $('#dayMemoEmpty').style.display = memos.length ? 'none' : '';
   }
 
   /* ---------------- 渲染：待办页 ---------------- */
@@ -748,6 +809,62 @@
     if (res?.ok) {
       closeExportModal();
       showToast('已导出 Excel', res.filePath || fileName);
+    } else if (!res?.canceled) {
+      showToast('导出失败', res?.error || '未知错误');
+    }
+  }
+
+  /* ---------------- 导出备忘录 Excel ---------------- */
+  const memoExportState = { scope: 'month', anchor: todayKey() };
+
+  function openMemoExportModal() {
+    memoExportState.scope = 'month';
+    memoExportState.anchor = todayKey();
+    $('#memoExportDate').value = memoExportState.anchor;
+    document.querySelectorAll('#memoExportScope button').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.scope === 'month');
+    });
+    updateMemoExportSummary();
+    $('#memoExportModal').classList.remove('hidden');
+  }
+
+  function closeMemoExportModal() {
+    $('#memoExportModal').classList.add('hidden');
+  }
+
+  function updateMemoExportSummary() {
+    const { label } = rangeFor(memoExportState.scope, memoExportState.anchor);
+    const list = memosInRange(memoExportState.scope, memoExportState.anchor);
+    $('#memoExportSummary').innerHTML = `导出范围：<strong>${label}</strong><br>共 <strong>${list.length}</strong> 条备忘录`;
+    $('#memoExportConfirm').disabled = list.length === 0;
+  }
+
+  async function submitMemoExport() {
+    const list = memosInRange(memoExportState.scope, memoExportState.anchor);
+    if (!list.length) {
+      showToast('没有可导出的备忘录');
+      return;
+    }
+    const { start, end } = rangeFor(memoExportState.scope, memoExportState.anchor);
+    const suffix =
+      memoExportState.scope === 'day'
+        ? memoExportState.anchor
+        : memoExportState.scope === 'week'
+          ? `${start}_至_${end}`
+          : memoExportState.scope === 'month'
+            ? start.slice(0, 7)
+            : start.slice(0, 4);
+    const fileName = `备忘录_${suffix}`;
+    const rows = buildMemoExportRows(list);
+    const res = await api.exportMemosExcel({
+      fileName,
+      rows,
+      header: Object.keys(rows[0]),
+      colWidths: [6, 14, 8, 28, 60, 18, 18]
+    });
+    if (res?.ok) {
+      closeMemoExportModal();
+      showToast('已导出备忘录', res.filePath || fileName);
     } else if (!res?.canceled) {
       showToast('导出失败', res?.error || '未知错误');
     }
@@ -2053,6 +2170,63 @@
     renderAll();
   }
 
+  /* ---------------- 备忘录 ---------------- */
+  let editingMemoId = null;
+
+  function focusMemoDate(date) {
+    const d = parseKey(date);
+    if (d.getMonth() !== state.view.m || d.getFullYear() !== state.view.y) {
+      state.view = { y: d.getFullYear(), m: d.getMonth() };
+    }
+    state.selected = date;
+  }
+
+  function openMemoModal(memo, presetDate) {
+    editingMemoId = memo ? memo.id : null;
+    $('#memoModalTitle').textContent = memo ? '编辑备忘录' : '新建备忘录';
+    $('#memoDate').value = memo ? memo.date : presetDate || state.selected || todayKey();
+    $('#memoTitle').value = memo ? memo.title : '';
+    $('#memoContent').value = memo ? memo.content || '' : '';
+    $('#memoModal').classList.remove('hidden');
+    setTimeout(() => $('#memoTitle').focus(), 30);
+  }
+
+  function closeMemoModal() {
+    $('#memoModal').classList.add('hidden');
+    editingMemoId = null;
+  }
+
+  function submitMemo(event) {
+    event.preventDefault();
+    const date = $('#memoDate').value;
+    const title = $('#memoTitle').value.trim();
+    if (!date || !title) return;
+    const content = $('#memoContent').value.trim();
+    const now = new Date().toISOString();
+
+    if (editingMemoId) {
+      const memo = data.memos.find((m) => m.id === editingMemoId);
+      if (memo) Object.assign(memo, { date, title, content, updatedAt: now });
+      showToast('已保存备忘录', title);
+    } else {
+      data.memos.push({ id: uid(), date, title, content, createdAt: now, updatedAt: now });
+      showToast('已添加备忘录', `${date} · ${title}`);
+    }
+    focusMemoDate(date);
+    closeMemoModal();
+    persist();
+    renderCalendar();
+  }
+
+  function deleteMemo(id) {
+    const memo = data.memos.find((m) => m.id === id);
+    if (!memo) return;
+    if (!window.confirm(`删除备忘录「${memo.title}」？`)) return;
+    data.memos = data.memos.filter((m) => m.id !== id);
+    persist();
+    renderCalendar();
+  }
+
   /* ---------------- 弹窗 ---------------- */
   let editingId = null;
   let modalPriority = 'medium';
@@ -2228,6 +2402,7 @@
       state.selected = todayKey();
       renderCalendar();
     });
+    $('#calExportMemos').addEventListener('click', openMemoExportModal);
 
     $('#calGrid').addEventListener('click', (e) => {
       const bar = e.target.closest('.period-bar');
@@ -2255,6 +2430,17 @@
     });
 
     $('#dayAddBtn').addEventListener('click', () => openModal(null, state.selected));
+    $('#dayMemoAdd').addEventListener('click', () => openMemoModal(null, state.selected));
+    $('#dayMemoList').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-memo-act]');
+      if (!btn) return;
+      const item = e.target.closest('[data-memo-id]');
+      if (!item) return;
+      e.stopPropagation();
+      const id = item.dataset.memoId;
+      if (btn.dataset.memoAct === 'delete') deleteMemo(id);
+      else if (btn.dataset.memoAct === 'edit') openMemoModal(data.memos.find((m) => m.id === id));
+    });
     $('#quickAddForm').addEventListener('submit', (e) => {
       e.preventDefault();
       addQuickTodo();
@@ -2309,6 +2495,26 @@
     $('#exportForm').addEventListener('submit', (e) => {
       e.preventDefault();
       submitExport();
+    });
+
+    $('#memoExportMask').addEventListener('click', closeMemoExportModal);
+    $('#memoExportCancel').addEventListener('click', closeMemoExportModal);
+    $('#memoExportScope').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-scope]');
+      if (!btn) return;
+      memoExportState.scope = btn.dataset.scope;
+      document.querySelectorAll('#memoExportScope button').forEach((b) => b.classList.toggle('is-active', b === btn));
+      updateMemoExportSummary();
+    });
+    $('#memoExportDate').addEventListener('change', () => {
+      const value = $('#memoExportDate').value;
+      if (!value) return;
+      memoExportState.anchor = value;
+      updateMemoExportSummary();
+    });
+    $('#memoExportForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      submitMemoExport();
     });
 
     $('#pagerPrev').addEventListener('click', () => {
@@ -2492,9 +2698,16 @@
     $('#todoForm').addEventListener('submit', submitModal);
     $('#btnCancel').addEventListener('click', closeModal);
     $('#modalMask').addEventListener('click', closeModal);
+
+    $('#memoForm').addEventListener('submit', submitMemo);
+    $('#memoCancel').addEventListener('click', closeMemoModal);
+    $('#memoMask').addEventListener('click', closeMemoModal);
+
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         if (!$('#modal').classList.contains('hidden')) closeModal();
+        if (!$('#memoModal').classList.contains('hidden')) closeMemoModal();
+        if (!$('#memoExportModal').classList.contains('hidden')) closeMemoExportModal();
         if (!$('#tableModal').classList.contains('hidden')) $('#tableModal').classList.add('hidden');
         if (!$('#aiSettingsModal').classList.contains('hidden')) closeAiSettings();
         if (!$('#aiSaveModal').classList.contains('hidden')) $('#aiSaveModal').classList.add('hidden');
@@ -2525,6 +2738,7 @@
         version: 1,
         theme: ['blue', 'khaki', 'mint'].includes(loaded?.theme) ? loaded.theme : 'blue',
         todos: Array.isArray(loaded?.todos) ? loaded.todos : [],
+        memos: Array.isArray(loaded?.memos) ? loaded.memos : [],
         docs: Array.isArray(loaded?.docs) ? loaded.docs : [],
         docCategories: Array.isArray(loaded?.docCategories) ? loaded.docCategories : [],
         notified: loaded?.notified || {},
