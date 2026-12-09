@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: appimg: https: http:; script-src 'self'" />
+  <title>个人工作台</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">✓</div>
+        <div>
+          <div class="brand-title">个人工作台</div>
+          <div class="brand-sub">Workbench</div>
+        </div>
+      </div>
+
+      <nav class="nav" id="nav">
+        <button class="nav-item is-active" data-page="calendar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+          <span>日历</span>
+        </button>
+        <button class="nav-item" data-page="todos">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M4 12h10M4 18h7"/><path d="M17 15l2.2 2.2L23 13"/></svg>
+          <span>待办事项</span>
+          <em class="nav-badge" id="navBadge">0</em>
+        </button>
+        <button class="nav-item" data-page="progress">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>
+          <span>完成度</span>
+        </button>
+        <button class="nav-item" data-page="docs">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/></svg>
+          <span>文档</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="theme-switch" id="themeSwitch" aria-label="主题配色">
+          <span class="theme-label">配色</span>
+          <button class="theme-dot is-active" data-theme="blue" title="浅蓝" aria-label="浅蓝主题"></button>
+          <button class="theme-dot" data-theme="khaki" title="卡其" aria-label="卡其主题"></button>
+          <button class="theme-dot" data-theme="mint" title="薄荷绿" aria-label="薄荷绿主题"></button>
+        </div>
+        <div class="mini-date" id="miniDate">
+          <div class="mini-date-top">
+            <span class="mini-date-full" id="miniDateFull">2026 年 12 月 7 日</span>
+            <span class="mini-week" id="miniWeek">周一</span>
+          </div>
+          <div class="mini-clock" id="miniClock" aria-label="当前时间">
+            <span class="flip-unit" data-unit="hour"><span class="flip-card">00</span></span>
+            <span class="flip-colon">:</span>
+            <span class="flip-unit" data-unit="minute"><span class="flip-card">00</span></span>
+            <span class="flip-colon">:</span>
+            <span class="flip-unit is-sec" data-unit="second"><span class="flip-card">00</span></span>
+          </div>
+        </div>
+        <div class="mini-stats">
+          <div><strong id="statPending">0</strong><span>未完成</span></div>
+          <div><strong id="statDone">0</strong><span>今日完成</span></div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="titles">
+          <h1 id="pageTitle">日历</h1>
+          <p class="page-sub" id="pageSub"></p>
+        </div>
+        <button class="btn btn-primary" id="btnNew">
+          <span class="plus">+</span> <span id="btnNewLabel">新建待办</span>
+        </button>
+      </header>
+
+      <section class="page is-active" id="page-calendar">
+        <div class="cal-layout">
+          <div class="card cal-card">
+            <div class="cal-head">
+              <div class="cal-month" id="calMonth">2026 年 12 月</div>
+              <div class="cal-tools">
+                <button class="icon-btn" id="calPrev" title="上个月" aria-label="上个月">‹</button>
+                <button class="text-btn" id="calToday">今天</button>
+                <button class="icon-btn" id="calNext" title="下个月" aria-label="下个月">›</button>
+              </div>
+            </div>
+            <div class="cal-weekdays">
+              <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span class="wk">六</span><span class="wk">日</span>
+            </div>
+            <div class="cal-grid" id="calGrid"></div>
+            <div class="cal-legend">
+              <span><i class="dot dot-todo"></i>有待办</span>
+              <span><i class="dot dot-done"></i>全部完成</span>
+              <span><i class="dot dot-overdue"></i>有逾期</span>
+            </div>
+          </div>
+
+          <aside class="card day-panel">
+            <div class="day-head">
+              <div>
+                <h2 id="dayTitle">12 月 7 日</h2>
+                <p class="day-sub" id="daySub">周一 · 今日</p>
+              </div>
+              <button class="text-btn" id="dayAddBtn">+ 添加</button>
+            </div>
+
+            <div class="day-progress">
+              <div class="ring ring-sm" id="dayRing">
+                <span class="ring-label" id="dayRingLabel">0%</span>
+              </div>
+              <div class="day-progress-text">
+                <strong id="dayProgressTitle">今天还没有安排</strong>
+                <span id="dayProgressSub">完成的待办会显示在这里</span>
+              </div>
+            </div>
+
+            <form class="quick-add" id="quickAddForm" autocomplete="off">
+              <input type="text" id="quickTitle" placeholder="添加一条待办，回车确认" maxlength="120" />
+              <input type="time" id="quickTime" aria-label="提醒时间" />
+              <button type="submit" class="btn btn-ghost">添加</button>
+            </form>
+
+            <div class="day-lists">
+              <div class="list-block">
+                <h3 class="list-title">待完成 <em id="dayPendingCount">0</em></h3>
+                <ul class="todo-list" id="dayPendingList"></ul>
+                <div class="empty" id="dayPendingEmpty">这一天还没有待办事项</div>
+              </div>
+              <div class="list-block">
+                <h3 class="list-title done">已完成 <em id="dayDoneCount">0</em></h3>
+                <ul class="todo-list" id="dayDoneList"></ul>
+                <div class="empty" id="dayDoneEmpty">暂无已完成事项</div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="page" id="page-todos">
+        <div class="card todos-card">
+          <div class="todos-toolbar">
+            <div class="filters" id="filters">
+              <button class="chip is-active" data-filter="all">全部</button>
+              <button class="chip" data-filter="today">今天</button>
+              <button class="chip" data-filter="week">本周</button>
+              <button class="chip" data-filter="overdue">逾期</button>
+              <button class="chip" data-filter="done">已完成</button>
+            </div>
+            <div class="todos-actions">
+              <div class="search">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+                <input type="search" id="searchInput" placeholder="搜索待办" />
+              </div>
+              <button class="btn btn-ghost export-btn" id="todosExportBtn" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11M7 9l5 5 5-5M4 18v2h16v-2"/></svg>
+                导出
+              </button>
+            </div>
+          </div>
+
+          <div class="todo-table-head">
+            <span>待办</span>
+            <span>日期</span>
+            <span>状态</span>
+            <span></span>
+          </div>
+          <ul class="todos-list" id="todosList"></ul>
+          <div class="empty big" id="todosEmpty">没有符合条件的待办</div>
+
+          <div class="pager">
+            <span class="pager-info" id="pagerInfo">共 0 项</span>
+            <div class="pager-btns">
+              <button class="pager-btn" id="pagerPrev">上一页</button>
+              <div class="pager-pages" id="pagerPages"></div>
+              <button class="pager-btn" id="pagerNext">下一页</button>
+            </div>
+            <label class="pager-size">每页
+              <select id="pageSize">
+                <option value="6">6</option>
+                <option value="8" selected>8</option>
+                <option value="12">12</option>
+              </select>
+              项
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section class="page" id="page-progress">
+        <div class="progress-grid">
+          <div class="card hero-card">
+            <div class="hero-ring">
+              <div class="ring ring-lg" id="todayRing">
+                <div class="ring-center">
+                  <strong id="todayRate">0%</strong>
+                  <span>今日完成度</span>
+                </div>
+              </div>
+            </div>
+            <div class="hero-info">
+              <h2 id="heroTitle">今天已完成 0 项</h2>
+              <p id="heroSub">共 0 项待办，继续保持</p>
+              <div class="hero-tags">
+                <span class="tag" id="tagPending">未完成 0</span>
+                <span class="tag tag-warn" id="tagOverdue">逾期 0</span>
+                <span class="tag tag-ok" id="tagDone">完成 0</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card stat-card">
+            <h3>本周</h3>
+            <div class="stat-value"><strong id="weekRate">0%</strong><span id="weekCount">0 / 0</span></div>
+            <div class="bar"><i id="weekBar" style="width:0%"></i></div>
+          </div>
+          <div class="card stat-card">
+            <h3>本月</h3>
+            <div class="stat-value"><strong id="monthRate">0%</strong><span id="monthCount">0 / 0</span></div>
+            <div class="bar"><i id="monthBar" style="width:0%"></i></div>
+          </div>
+          <div class="card stat-card">
+            <h3>累计</h3>
+            <div class="stat-value"><strong id="allRate">0%</strong><span id="allCount">0 / 0</span></div>
+            <div class="bar"><i id="allBar" style="width:0%"></i></div>
+          </div>
+
+          <div class="card chart-card">
+            <div class="card-head">
+              <h3>近 7 天完成情况</h3>
+              <span class="muted">按完成日期统计</span>
+            </div>
+            <div class="chart" id="weekChart"></div>
+          </div>
+
+          <div class="card today-card">
+            <div class="card-head">
+              <h3>今日已完成</h3>
+              <span class="muted" id="todayDoneCount">0 项</span>
+            </div>
+            <ul class="mini-list" id="todayDoneList"></ul>
+            <div class="empty" id="todayDoneEmpty">今天还没有完成的事项</div>
+          </div>
+        </div>
+      </section>
+      <section class="page" id="page-docs">
+        <div class="docs-layout">
+          <aside class="card doc-side">
+            <div class="doc-side-head">
+              <h2>文档库</h2>
+              <button class="text-btn" id="docNewBtn">+ 新建</button>
+            </div>
+
+            <div class="cat-bar">
+              <div class="cat-chips" id="catChips"></div>
+              <button class="cat-add" id="catAddBtn" title="新建分类">＋</button>
+            </div>
+            <form class="cat-new hidden" id="catForm" autocomplete="off">
+              <input type="text" id="catName" maxlength="20" placeholder="分类名称，回车确认" />
+            </form>
+
+            <div class="doc-search">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+              <input type="search" id="docSearch" placeholder="搜索文档" />
+            </div>
+
+            <ul class="doc-list" id="docList"></ul>
+            <div class="empty" id="docEmpty">暂无文档</div>
+
+            <div class="doc-pager">
+              <button class="pager-btn" id="docPrev">上一页</button>
+              <span id="docPageInfo">1 / 1</span>
+              <button class="pager-btn" id="docNext">下一页</button>
+            </div>
+          </aside>
+
+          <section class="card doc-editor">
+            <div class="doc-editor-empty" id="docEditorEmpty">
+              <div class="empty-icon">文</div>
+              <p>选择左侧文档继续编辑，或新建一篇文档</p>
+              <button class="btn btn-primary" id="docEmptyNew">+ 新建文档</button>
+            </div>
+
+            <div class="doc-editor-inner hidden" id="docEditorInner">
+              <div class="doc-top">
+                <input class="doc-title-input" id="docTitle" placeholder="未命名文档" maxlength="120" />
+                <div class="doc-top-actions">
+                  <select id="docCategory" class="doc-cat-select" title="所属分类"></select>
+                  <div class="segmented mode-seg" id="docMode">
+                    <button type="button" data-mode="edit">编辑</button>
+                    <button type="button" data-mode="split" class="is-active">分屏</button>
+                    <button type="button" data-mode="preview">预览</button>
+                  </div>
+                  <select id="docExport" class="doc-export" title="导出文档">
+                    <option value="">导出</option>
+                    <option value="md">Markdown (.md)</option>
+                    <option value="html">网页 (.html)</option>
+                    <option value="doc">Word (.doc)</option>
+                    <option value="pdf">PDF (.pdf)</option>
+                  </select>
+                  <button class="text-btn danger" id="docDelete">删除</button>
+                </div>
+              </div>
+
+              <div class="doc-sub">
+                <span id="docSaveState">已保存</span>
+                <span class="dot-sep">·</span>
+                <span id="docWordCount">0 字</span>
+              </div>
+
+              <div class="md-toolbar" id="mdToolbar">
+                <button type="button" data-md="h1" title="一级标题">H1</button>
+                <button type="button" data-md="h2" title="二级标题">H2</button>
+                <button type="button" data-md="h3" title="三级标题">H3</button>
+                <span class="tb-sep"></span>
+                <button type="button" data-md="bold" title="加粗"><b>B</b></button>
+                <button type="button" data-md="italic" title="斜体"><i>I</i></button>
+                <button type="button" data-md="strike" title="删除线"><s>S</s></button>
+                <button type="button" data-md="code" title="行内代码">&lt;/&gt;</button>
+                <span class="tb-sep"></span>
+                <button type="button" data-md="ul" title="无序列表">• 列表</button>
+                <button type="button" data-md="ol" title="有序列表">1. 列表</button>
+                <button type="button" data-md="quote" title="引用">❝</button>
+                <button type="button" data-md="hr" title="分割线">—</button>
+                <span class="tb-sep"></span>
+                <button type="button" data-md="table" title="插入表格">▦ 表格</button>
+                <button type="button" data-md="image" title="插入图片">▣ 图片</button>
+              </div>
+
+              <div class="doc-body mode-split" id="docBody">
+                <textarea class="md-source" id="mdSource" spellcheck="false" placeholder="# 标题&#10;&#10;在这里用 Markdown 写作，支持 **加粗**、*斜体*、列表、表格与图片，右侧实时预览。"></textarea>
+                <div class="md-preview" id="mdPreview"></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- AI 助理宠物 -->
+  <button class="ai-pet" id="pet" type="button" title="AI 助理" aria-label="打开 AI 助理">
+    <span class="pet-hint show" id="petBubble">点我聊聊</span>
+    <svg class="pet-svg" viewBox="0 0 64 64" aria-hidden="true">
+      <defs>
+        <linearGradient id="petGrad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#7aa2ff" />
+          <stop offset="1" stop-color="#6c5ce7" />
+        </linearGradient>
+      </defs>
+      <path d="M14 24 L18 8 L30 18 Z" fill="url(#petGrad)" />
+      <path d="M50 24 L46 8 L34 18 Z" fill="url(#petGrad)" />
+      <circle cx="32" cy="35" r="23" fill="url(#petGrad)" />
+      <circle cx="24" cy="33" r="3.4" fill="#fff" />
+      <circle cx="40" cy="33" r="3.4" fill="#fff" />
+      <path d="M26 42 Q32 47.5 38 42" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" />
+      <circle cx="45" cy="41" r="3" fill="#ffd6d6" opacity="0.55" />
+      <circle cx="19" cy="41" r="3" fill="#ffd6d6" opacity="0.55" />
+    </svg>
+    <span class="pet-status" id="petStatus"></span>
+  </button>
+
+  <!-- AI 助理对话抽屉 -->
+  <aside class="ai-panel" id="aiPanel" aria-hidden="true">
+    <header class="ai-head">
+      <div class="ai-avatar">✳</div>
+      <div class="ai-head-info">
+        <strong>小桌 · AI 助理</strong>
+        <select id="aiSession" class="ai-session-select" title="切换对话"></select>
+      </div>
+      <div class="ai-head-actions">
+        <button type="button" class="ai-icon" id="aiNew" title="新对话">＋</button>
+        <button type="button" class="ai-icon" id="aiSettings" title="设置">⚙</button>
+        <button type="button" class="ai-icon" id="aiClose" title="收起">×</button>
+      </div>
+    </header>
+
+    <div class="ai-msgs" id="aiMsgs"></div>
+
+    <div class="ai-quick" id="aiQuick">
+      <button type="button" data-prompt="帮我梳理今天要做的事，并直接生成待办">生成今日待办</button>
+      <button type="button" data-prompt="我想写一篇文章，先一起讨论一下写作思路：">讨论写作思路</button>
+      <button type="button" data-prompt="阅读我最近的文档，帮我总结要点">总结文档要点</button>
+    </div>
+
+    <form class="ai-composer" id="aiForm">
+      <textarea id="aiInput" rows="1" placeholder="和小桌聊聊… Enter 发送，Shift+Enter 换行"></textarea>
+      <button type="submit" class="btn btn-primary" id="aiSend">发送</button>
+    </form>
+    <div class="ai-foot">Enter 发送 · Shift+Enter 换行</div>
+  </aside>
+
+  <!-- AI 设置 -->
+  <div class="modal hidden" id="aiSettingsModal">
+    <div class="modal-mask" id="aiSettingsMask"></div>
+    <div class="modal-card ai-settings-card">
+      <h2>AI 助理设置</h2>
+      <p class="ai-note">支持 OpenAI 兼容接口和 Google Gemini 原生接口，可接入 OpenAI、DeepSeek、通义千问、Gemini 代理、本地 Ollama / LM Studio 等服务。API Key 只保存在本机数据文件中。</p>
+      <label class="field">
+        <span>接口类型</span>
+        <select id="aiApiStyle">
+          <option value="openai">OpenAI 兼容</option>
+          <option value="gemini">Google Gemini 原生</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>API 地址</span>
+        <input type="text" id="aiBaseUrl" placeholder="https://api.openai.com/v1" />
+      </label>
+      <div class="field-row">
+        <label class="field">
+          <span>模型名称</span>
+          <input type="text" id="aiModel" placeholder="gpt-4o-mini" />
+        </label>
+        <label class="field">
+          <span>API Key</span>
+          <input type="password" id="aiApiKey" placeholder="sk-…（本地模型可留空）" />
+        </label>
+      </div>
+      <label class="field">
+        <span>额外要求（可选）</span>
+        <textarea id="aiExtraPrompt" rows="3" placeholder="例如：回答简洁、用正式书面语、写作时先给大纲……"></textarea>
+      </label>
+
+      <div class="ai-mem-head">
+        <span>长期记忆</span>
+        <span class="muted" id="aiMemCount"></span>
+      </div>
+      <ul class="ai-mem-list" id="aiMemoryList"></ul>
+      <form class="ai-mem-form" id="aiMemForm">
+        <input type="text" id="aiMemInput" maxlength="200" placeholder="手动添加一条记忆，例如：我习惯晚上 9 点复盘" />
+        <button type="submit" class="btn btn-ghost">添加</button>
+      </form>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="aiTestBtn">测试连接</button>
+        <button type="button" class="btn btn-ghost" id="aiSettingsCancel">取消</button>
+        <button type="button" class="btn btn-primary" id="aiSettingsSave">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 对话内容存入文档 -->
+  <div class="modal hidden" id="aiSaveModal">
+    <div class="modal-mask" id="aiSaveMask"></div>
+    <form class="modal-card small" id="aiSaveForm">
+      <h2>存入文档</h2>
+      <label class="field">
+        <span>目标文档</span>
+        <select id="aiDocTarget" class="ai-doc-select"></select>
+      </label>
+      <label class="field hidden" id="aiDocTitleWrap">
+        <span>新文档标题</span>
+        <input type="text" id="aiDocTitle" maxlength="120" placeholder="对话记录" />
+      </label>
+      <label class="switch-row">
+        <input type="checkbox" id="aiDocAppend" checked />
+        <span>追加到文档末尾（取消则覆盖原内容）</span>
+      </label>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="aiSaveCancel">取消</button>
+        <button type="submit" class="btn btn-primary">存入</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="modal hidden" id="modal">
+    <div class="modal-mask" id="modalMask"></div>
+    <form class="modal-card" id="todoForm">
+      <h2 id="modalTitle">新建待办</h2>
+      <label class="field">
+        <span>标题</span>
+        <input type="text" id="fTitle" maxlength="120" placeholder="要做什么？" required />
+      </label>
+      <div class="field-row">
+        <label class="field">
+          <span>计划日期</span>
+          <input type="date" id="fDate" required />
+        </label>
+        <label class="field">
+          <span>提醒时间（可选）</span>
+          <input type="time" id="fTime" />
+        </label>
+      </div>
+      <label class="field">
+        <span>截止时间（可选）</span>
+        <input type="datetime-local" id="fDeadline" />
+      </label>
+      <div class="field">
+        <span>预计工作周期（可选）</span>
+        <div class="period-inputs">
+          <input type="date" id="fPeriodStart" aria-label="工作周期开始" />
+          <span class="period-sep">至</span>
+          <input type="date" id="fPeriodEnd" aria-label="工作周期结束" />
+        </div>
+        <p class="field-hint">设置后会在日历上显示为彩色长条；只填一端会自动补齐。</p>
+      </div>
+      <div class="field">
+        <span>日历长条颜色</span>
+        <div class="color-picker" id="fColor">
+          <button type="button" class="color-choice is-auto is-active" data-color="" title="自动">自动</button>
+          <button type="button" class="color-choice" data-color="blue" style="--c:#5b8ff9" title="蓝色"></button>
+          <button type="button" class="color-choice" data-color="orange" style="--c:#f59e4b" title="橙色"></button>
+          <button type="button" class="color-choice" data-color="green" style="--c:#34b37e" title="绿色"></button>
+          <button type="button" class="color-choice" data-color="purple" style="--c:#9b6cf2" title="紫色"></button>
+          <button type="button" class="color-choice" data-color="pink" style="--c:#ef6a9b" title="粉色"></button>
+          <button type="button" class="color-choice" data-color="teal" style="--c:#2bb8c4" title="青色"></button>
+        </div>
+      </div>
+      <label class="field">
+        <span>优先级</span>
+        <div class="segmented" id="fPriority">
+          <button type="button" data-priority="low">低</button>
+          <button type="button" data-priority="medium" class="is-active">中</button>
+          <button type="button" data-priority="high">高</button>
+        </div>
+      </label>
+      <label class="field">
+        <span>备注</span>
+        <textarea id="fNote" rows="2" maxlength="300" placeholder="补充说明（可选）"></textarea>
+      </label>
+      <label class="switch-row">
+        <input type="checkbox" id="fReminder" checked />
+        <span>到点发送系统提醒</span>
+      </label>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="btnCancel">取消</button>
+        <button type="submit" class="btn btn-primary" id="btnSave">保存</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="modal hidden" id="exportModal">
+    <div class="modal-mask" id="exportMask"></div>
+    <form class="modal-card small" id="exportForm">
+      <h2>导出待办清单</h2>
+      <p class="modal-sub">按计划日期、工作周期或截止时间筛选，导出为 Excel 工作簿</p>
+      <div class="field">
+        <span>导出范围</span>
+        <div class="segmented" id="exportScope">
+          <button type="button" data-scope="day" class="is-active">按日</button>
+          <button type="button" data-scope="week">按周</button>
+          <button type="button" data-scope="month">按月</button>
+          <button type="button" data-scope="year">按年</button>
+        </div>
+      </div>
+      <label class="field">
+        <span>基准日期</span>
+        <input type="date" id="exportDate" required />
+      </label>
+      <div class="export-summary" id="exportSummary"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="exportCancel">取消</button>
+        <button type="submit" class="btn btn-primary" id="exportConfirm">导出 Excel</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="modal hidden" id="tableModal">
+    <div class="modal-mask" id="tableModalMask"></div>
+    <form class="modal-card small" id="tableForm">
+      <h2>插入表格</h2>
+      <div class="field-row">
+        <label class="field">
+          <span>行数（不含表头）</span>
+          <input type="number" id="tableRows" min="1" max="20" value="3" />
+        </label>
+        <label class="field">
+          <span>列数</span>
+          <input type="number" id="tableCols" min="1" max="8" value="3" />
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="tableCancel">取消</button>
+        <button type="submit" class="btn btn-primary">插入</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
