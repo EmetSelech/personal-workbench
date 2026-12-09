@@ -74,6 +74,7 @@
         <button class="btn btn-primary" id="btnNew">
           <span class="plus">+</span> <span id="btnNewLabel">新建待办</span>
         </button>
+        <button class="icon-btn" id="appSettingsBtn" type="button" title="应用设置" aria-label="应用设置">⚙</button>
       </header>
 
       <section class="page is-active" id="page-calendar">
@@ -85,6 +86,7 @@
                 <button class="icon-btn" id="calPrev" title="上个月" aria-label="上个月">‹</button>
                 <button class="text-btn" id="calToday">今天</button>
                 <button class="icon-btn" id="calNext" title="下个月" aria-label="下个月">›</button>
+                <button class="text-btn" id="memoExportBtn" type="button" title="单独导出备忘录">导出备忘</button>
               </div>
             </div>
             <div class="cal-weekdays">
@@ -122,6 +124,15 @@
               <input type="time" id="quickTime" aria-label="提醒时间" />
               <button type="submit" class="btn btn-ghost">添加</button>
             </form>
+
+            <div class="memo-block">
+              <div class="memo-block-head">
+                <h3 class="list-title memo">备忘录 <em id="dayMemoCount">0</em></h3>
+                <button class="text-btn" id="memoAddBtn" type="button">+ 添加</button>
+              </div>
+              <ul class="memo-list" id="dayMemoList"></ul>
+              <div class="empty" id="dayMemoEmpty">这一天还没有备忘录</div>
+            </div>
 
             <div class="day-lists">
               <div class="list-block">
@@ -532,6 +543,55 @@
     </form>
   </div>
 
+  <div class="modal hidden" id="memoModal">
+    <div class="modal-mask" id="memoMask"></div>
+    <form class="modal-card" id="memoForm">
+      <h2 id="memoModalTitle">新建备忘录</h2>
+      <label class="field">
+        <span>日期</span>
+        <input type="date" id="memoDate" required />
+      </label>
+      <label class="field">
+        <span>标题</span>
+        <input type="text" id="memoTitle" maxlength="120" placeholder="备忘录标题" required />
+      </label>
+      <label class="field">
+        <span>正文</span>
+        <textarea id="memoContent" rows="6" maxlength="5000" placeholder="记录详细内容（可选）"></textarea>
+      </label>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="memoCancel">取消</button>
+        <button type="submit" class="btn btn-primary">保存</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="modal hidden" id="memoExportModal">
+    <div class="modal-mask" id="memoExportMask"></div>
+    <form class="modal-card small" id="memoExportForm">
+      <h2>导出备忘录</h2>
+      <p class="modal-sub">与待办清单独立导出，按日期范围生成 Excel 工作簿</p>
+      <div class="field">
+        <span>导出范围</span>
+        <div class="segmented" id="memoExportScope">
+          <button type="button" data-scope="day" class="is-active">按日</button>
+          <button type="button" data-scope="week">按周</button>
+          <button type="button" data-scope="month">按月</button>
+          <button type="button" data-scope="year">按年</button>
+        </div>
+      </div>
+      <label class="field">
+        <span>基准日期</span>
+        <input type="date" id="memoExportDate" required />
+      </label>
+      <div class="export-summary" id="memoExportSummary"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="memoExportCancel">取消</button>
+        <button type="submit" class="btn btn-primary" id="memoExportConfirm">导出 Excel</button>
+      </div>
+    </form>
+  </div>
+
   <div class="modal hidden" id="exportModal">
     <div class="modal-mask" id="exportMask"></div>
     <form class="modal-card small" id="exportForm">
@@ -579,8 +639,43 @@
     </form>
   </div>
 
+  <!-- 应用设置 -->
+  <div class="modal hidden" id="appSettingsModal">
+    <div class="modal-mask" id="appSettingsMask"></div>
+    <div class="modal-card ai-settings-card">
+      <h2>应用设置</h2>
+      <div class="settings-group">
+        <label class="switch-row" for="autostartToggle" id="autostartRow">
+          <input type="checkbox" id="autostartToggle" />
+          <span>开机自启动</span>
+        </label>
+        <p class="field-hint" id="autostartHint">开启后，登录 Windows 时会自动启动「个人工作台」。免安装版同样支持。</p>
+      </div>
+      <div class="settings-group">
+        <div class="settings-meta"><span>版本</span><strong id="settingsVersion">—</strong></div>
+        <div class="settings-meta"><span>数据文件</span><strong id="settingsDataFile" class="mono">—</strong></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="appSettingsClose">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
+  <script>
+    // 浏览器模式（非 Electron）下加载 SheetJS，使 Excel 导出在网页版也可用
+    if (!window.workbench) {
+      var xlsxScript = document.createElement('script');
+      xlsxScript.src = 'vendor/xlsx.full.min.js';
+      xlsxScript.onerror = function () {
+        var s2 = document.createElement('script');
+        s2.src = 'node_modules/xlsx/dist/xlsx.full.min.js';
+        document.head.appendChild(s2);
+      };
+      document.head.appendChild(xlsxScript);
+    }
+  </script>
   <script src="app.js"></script>
 </body>
 </html>

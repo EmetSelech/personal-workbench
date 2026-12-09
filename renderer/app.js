@@ -30,12 +30,60 @@
   /* ---------------- 数据层 ---------------- */
   const LS_KEY = 'personal-workbench-data-v1';
 
+  // 浏览器模式下用 SheetJS 直接生成 .xlsx 并触发下载
+  function browserExportExcel(payload) {
+    return new Promise((resolve) => {
+      const rows = Array.isArray(payload?.rows) ? payload.rows : [];
+      if (!rows.length) {
+        resolve({ ok: false, error: '没有可导出的内容' });
+        return;
+      }
+      const doWrite = () => {
+        try {
+          const XLSX = window.XLSX;
+          if (!XLSX) {
+            resolve({ ok: false, error: 'Excel 导出库未加载' });
+            return;
+          }
+          const header = Array.isArray(payload?.header) && payload.header.length ? payload.header : Object.keys(rows[0]);
+          const colWidths = Array.isArray(payload?.colWidths) ? payload.colWidths : [];
+          const ws = XLSX.utils.json_to_sheet(rows, { header });
+          ws['!cols'] = header.map((_, i) => ({ wch: colWidths[i] || 16 }));
+          if (ws['!ref']) ws['!autofilter'] = { ref: ws['!ref'] };
+          const wb = XLSX.utils.book_new();
+          const fileName = String(payload?.fileName || '导出');
+          const sheetName = fileName.includes('备忘') ? '备忘录' : '待办清单';
+          XLSX.utils.book_append_sheet(wb, ws, sheetName);
+          XLSX.writeFile(wb, `${fileName}.xlsx`);
+          resolve({ ok: true });
+        } catch (err) {
+          resolve({ ok: false, error: String(err && err.message ? err.message : err) });
+        }
+      };
+      if (window.XLSX) {
+        doWrite();
+      } else {
+        let waited = 0;
+        const timer = setInterval(() => {
+          waited += 100;
+          if (window.XLSX) {
+            clearInterval(timer);
+            doWrite();
+          } else if (waited > 8000) {
+            clearInterval(timer);
+            resolve({ ok: false, error: 'Excel 导出库加载超时，请刷新页面后重试' });
+          }
+        }, 100);
+      }
+    });
+  }
+
   const localApi = {
     async load() {
       try {
-        return JSON.parse(localStorage.getItem(LS_KEY)) || { version: 1, theme: 'blue', todos: [], docs: [], docCategories: [], notified: {} };
+        return JSON.parse(localStorage.getItem(LS_KEY)) || { version: 1, theme: 'blue', todos: [], memos: [], docs: [], docCategories: [], notified: {} };
       } catch {
-        return { version: 1, theme: 'blue', todos: [], docs: [], docCategories: [], notified: {} };
+        return { version: 1, theme: 'blue', todos: [], memos: [], docs: [], docCategories: [], notified: {} };
       }
     },
     async save(next) {
@@ -43,7 +91,7 @@
       return { ok: true };
     },
     async info() {
-      return { version: '1.3.0', dataFile: 'localStorage' };
+      return { version: '1.3.2', dataFile: 'localStorage' };
     },
     async importImage() {
       return new Promise((resolve) => {
@@ -61,8 +109,17 @@
         input.click();
       });
     },
-    async exportTodosExcel() {
-      return { ok: false, error: 'Excel 导出仅在桌面应用中可用' };
+    async exportTodosExcel(payload) {
+      return browserExportExcel(payload);
+    },
+    async exportMemosExcel(payload) {
+      return browserExportExcel(payload);
+    },
+    async autostartGet() {
+      return { ok: true, enabled: false, supported: false };
+    },
+    async autostartSet() {
+      return { ok: false, error: '开机自启动仅在桌面应用中可用' };
     },
     async exportDoc(payload) {
       if (payload.format === 'pdf') return { ok: false, error: 'PDF 导出仅在桌面应用中可用' };
@@ -147,7 +204,7 @@
     };
   }
 
-  let data = { version: 1, theme: 'blue', todos: [], docs: [], docCategories: [], notified: {}, assistant: defaultAssistant() };
+  let data = { version: 1, theme: 'blue', todos: [], memos: [], docs: [], docCategories: [], notified: {}, assistant: defaultAssistant() };
   let saveTimer = null;
   let aiBusy = false;
   let deferredPersist = false;
@@ -180,6 +237,7 @@
       version: 1,
       theme: data.theme || 'blue',
       todos: data.todos,
+      memos: data.memos || [],
       docs: data.docs || [],
       docCategories: data.docCategories || [],
       notified: data.notified || {},
@@ -341,6 +399,29 @@
     });
   }
 
+  const memosOn = (key) =>
+    (data.memos || [])
+      .filter((m) => m.date === key)
+      .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+
+  function memosInRange(scope, anchor) {
+    const { start, end } = rangeFor(scope, anchor);
+    return (data.memos || [])
+      .filter((m) => m.date && m.date >= start && m.date <= end)
+      .sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || '').localeCompare(b.createdAt || ''));
+  }
+
+  function buildMemoExportRows(list) {
+    return list.map((m, index) => ({
+      序号: index + 1,
+      日期: m.date || '',
+      标题: m.title || '',
+      正文: m.content || '',
+      创建时间: m.createdAt ? String(m.createdAt).replace('T', ' ').slice(0, 16) : '',
+      更新时间: m.updatedAt ? String(m.updatedAt).replace('T', ' ').slice(0, 16) : ''
+    }));
+  }
+
   const sortPending = (a, b) => {
     const ta = a.time || '99:99';
     const tb = b.time || '99:99';
@@ -499,6 +580,13 @@
       deadlineMap[key].push(t);
     }
 
+    const memoCountMap = {};
+    for (const m of data.memos || []) {
+      if (!m.date) continue;
+      memoCountMap[m.date] = (memoCountMap[m.date] || 0) + 1;
+    }
+
+
     for (let i = 0; i < 42; i++) {
       const d = dayDates[i];
       const key = dayKeys[i];
@@ -530,6 +618,10 @@
       const dlFlag = dl
         ? `<span class="deadline-flag ${isOverdue(dl) ? 'is-overdue' : ''} ${dl.done ? 'is-done' : ''}" title="截止 ${escapeHtml(deadlineText(dl.deadline))}">截止</span>`
         : '';
+      const memoCount = memoCountMap[key] || 0;
+      const memoBadge = memoCount
+        ? `<span class="cell-memo-badge" title="${memoCount} 条备忘录">备忘 ${memoCount}</span>`
+        : '';
 
       html.push(
         `<div class="${cls.join(' ')}" data-date="${key}"${laneStyle}>
@@ -537,6 +629,7 @@
            ${dlFlag}
            <div class="cell-items">${itemsHtml}</div>
            ${more}
+           ${memoBadge}
          </div>`
       );
     }
@@ -559,12 +652,13 @@
     const date = parseKey(key);
     const isToday = key === todayKey();
     const list = todosOn(key);
+    const memos = memosOn(key);
     const pending = list.filter((t) => !t.done).sort(sortPending);
     const done = list.filter((t) => t.done).sort(sortDone);
     const rate = list.length ? Math.round((done.length / list.length) * 100) : 0;
 
     $('#dayTitle').textContent = `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
-    $('#daySub').textContent = `${WEEK_CN[date.getDay()]}${isToday ? ' · 今天' : ''} · 共 ${list.length} 项`;
+    $('#daySub').textContent = `${WEEK_CN[date.getDay()]}${isToday ? ' · 今天' : ''} · 共 ${list.length} 项${memos.length ? ` · ${memos.length} 条备忘` : ''}`;
     $('#dayRing').style.setProperty('--p', rate);
     $('#dayRingLabel').textContent = `${rate}%`;
     $('#dayProgressTitle').textContent = list.length
@@ -601,6 +695,23 @@
     $('#dayDoneCount').textContent = done.length;
     $('#dayPendingEmpty').style.display = pending.length ? 'none' : '';
     $('#dayDoneEmpty').style.display = done.length ? 'none' : '';
+
+    const memoHtml = (m) => {
+      const stamp = m.updatedAt || m.createdAt;
+      const timeText = stamp ? String(stamp).replace('T', ' ').slice(0, 16) : '';
+      return `
+      <li class="memo-item" data-id="${escapeHtml(m.id)}">
+        <div class="memo-main">
+          <div class="memo-title">${escapeHtml(m.title || '未命名备忘录')}</div>
+          ${m.content ? `<div class="memo-content">${escapeHtml(m.content)}</div>` : ''}
+          ${timeText ? `<div class="memo-meta">${escapeHtml(timeText)}</div>` : ''}
+        </div>
+        <button class="todo-del" data-act="memo-delete" title="删除备忘录">×</button>
+      </li>`;
+    };
+    $('#dayMemoCount').textContent = memos.length;
+    $('#dayMemoList').innerHTML = memos.map(memoHtml).join('');
+    $('#dayMemoEmpty').style.display = memos.length ? 'none' : '';
   }
 
   /* ---------------- 渲染：待办页 ---------------- */
@@ -747,6 +858,122 @@
     });
     if (res?.ok) {
       closeExportModal();
+      showToast('已导出 Excel', res.filePath || fileName);
+    } else if (!res?.canceled) {
+      showToast('导出失败', res?.error || '未知错误');
+    }
+  }
+
+  /* ---------------- 备忘录 ---------------- */
+  let editingMemoId = null;
+
+  function openMemoModal(memo, presetDate) {
+    editingMemoId = memo?.id || null;
+    $('#memoModalTitle').textContent = memo ? '编辑备忘录' : '新建备忘录';
+    $('#memoDate').value = memo?.date || presetDate || state.selected;
+    $('#memoTitle').value = memo?.title || '';
+    $('#memoContent').value = memo?.content || '';
+    $('#memoModal').classList.remove('hidden');
+    setTimeout(() => $('#memoTitle').focus(), 30);
+  }
+
+  function closeMemoModal() {
+    $('#memoModal').classList.add('hidden');
+    editingMemoId = null;
+  }
+
+  function submitMemoForm(event) {
+    event.preventDefault();
+    const date = $('#memoDate').value;
+    const title = $('#memoTitle').value.trim();
+    const content = $('#memoContent').value.trim();
+    if (!date || !title) {
+      showToast('请填写日期和标题');
+      return;
+    }
+    const isEdit = !!editingMemoId;
+    const now = new Date().toISOString();
+    if (isEdit) {
+      const memo = data.memos.find((m) => m.id === editingMemoId);
+      if (memo) {
+        memo.date = date;
+        memo.title = title;
+        memo.content = content;
+        memo.updatedAt = now;
+      }
+    } else {
+      data.memos.push({ id: uid(), date, title, content, createdAt: now, updatedAt: now });
+    }
+    closeMemoModal();
+    state.selected = date;
+    const d = parseKey(date);
+    if (d.getMonth() !== state.view.m || d.getFullYear() !== state.view.y) {
+      state.view = { y: d.getFullYear(), m: d.getMonth() };
+    }
+    persist();
+    renderAll();
+    showToast(isEdit ? '备忘录已更新' : '已添加备忘录', title);
+  }
+
+  function deleteMemo(id) {
+    const memo = data.memos.find((m) => m.id === id);
+    if (!memo) return;
+    if (!window.confirm(`删除备忘录「${memo.title}」？`)) return;
+    data.memos = data.memos.filter((m) => m.id !== id);
+    persist();
+    renderAll();
+  }
+
+  /* ---------------- 导出备忘录 Excel ---------------- */
+  const memoExportState = { scope: 'day', anchor: todayKey() };
+
+  function openMemoExportModal() {
+    memoExportState.scope = 'day';
+    memoExportState.anchor = todayKey();
+    $('#memoExportDate').value = memoExportState.anchor;
+    document.querySelectorAll('#memoExportScope button').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.scope === 'day');
+    });
+    updateMemoExportSummary();
+    $('#memoExportModal').classList.remove('hidden');
+  }
+
+  function closeMemoExportModal() {
+    $('#memoExportModal').classList.add('hidden');
+  }
+
+  function updateMemoExportSummary() {
+    const { label } = rangeFor(memoExportState.scope, memoExportState.anchor);
+    const list = memosInRange(memoExportState.scope, memoExportState.anchor);
+    $('#memoExportSummary').innerHTML = `导出范围：<strong>${label}</strong><br>共 <strong>${list.length}</strong> 条备忘录`;
+    $('#memoExportConfirm').disabled = list.length === 0;
+  }
+
+  async function submitMemoExport() {
+    const list = memosInRange(memoExportState.scope, memoExportState.anchor);
+    if (!list.length) {
+      showToast('没有可导出的备忘录');
+      return;
+    }
+    const { start, end } = rangeFor(memoExportState.scope, memoExportState.anchor);
+    const suffix =
+      memoExportState.scope === 'day'
+        ? memoExportState.anchor
+        : memoExportState.scope === 'week'
+          ? `${start}_至_${end}`
+          : memoExportState.scope === 'month'
+            ? start.slice(0, 7)
+            : start.slice(0, 4);
+    const fileName = `备忘录_${suffix}`;
+    const rows = buildMemoExportRows(list);
+    const res = await api.exportMemosExcel({
+      fileName,
+      rows,
+      header: Object.keys(rows[0]),
+      colWidths: [6, 12, 28, 60, 20, 20]
+    });
+    if (res?.ok) {
+      closeMemoExportModal();
       showToast('已导出 Excel', res.filePath || fileName);
     } else if (!res?.canceled) {
       showToast('导出失败', res?.error || '未知错误');
@@ -1696,6 +1923,71 @@
     $('#aiSettingsModal').classList.add('hidden');
   }
 
+  async function loadAppSettingsMeta() {
+    try {
+      const info = await api.info();
+      if (info && info.version) $('#settingsVersion').textContent = info.version;
+      if (info && info.dataFile) $('#settingsDataFile').textContent = info.dataFile;
+    } catch {
+      /* 元信息加载失败不影响主流程 */
+    }
+  }
+
+  async function refreshAutostartState() {
+    const toggle = $('#autostartToggle');
+    const hint = $('#autostartHint');
+    const row = $('#autostartRow');
+    toggle.checked = false;
+    toggle.disabled = true;
+    try {
+      const res = await api.autostartGet();
+      if (res && res.supported === false) {
+        hint.textContent = '当前环境不支持开机自启动，请在 Windows 桌面版中使用此功能。';
+        toggle.disabled = true;
+        row.style.opacity = '0.6';
+        return;
+      }
+      row.style.opacity = '';
+      toggle.disabled = false;
+      toggle.checked = !!(res && res.enabled);
+      hint.textContent = '开启后，登录 Windows 时会自动启动「个人工作台」。免安装版同样支持。';
+    } catch {
+      hint.textContent = '读取开机自启动状态失败，请重试。';
+      toggle.disabled = true;
+    }
+  }
+
+  async function openAppSettings() {
+    $('#appSettingsModal').classList.remove('hidden');
+    loadAppSettingsMeta();
+    refreshAutostartState();
+  }
+
+  function closeAppSettings() {
+    $('#appSettingsModal').classList.add('hidden');
+  }
+
+  async function toggleAutostart(e) {
+    const toggle = e.target;
+    const want = toggle.checked;
+    toggle.disabled = true;
+    try {
+      const res = await api.autostartSet(want);
+      if (res && res.ok) {
+        toggle.checked = !!res.enabled;
+        showToast(res.enabled ? '已开启开机自启动' : '已关闭开机自启动', '下次登录系统时生效');
+      } else {
+        toggle.checked = !want;
+        showToast('设置失败', (res && res.error) || '未知错误');
+      }
+    } catch (err) {
+      toggle.checked = !want;
+      showToast('设置失败', String(err && err.message ? err.message : err));
+    } finally {
+      toggle.disabled = false;
+    }
+  }
+
   function saveAiSettings() {
     const p = data.assistant.provider;
     p.baseUrl = $('#aiBaseUrl').value.trim();
@@ -2220,6 +2512,11 @@
       openModal(null, state.page === 'calendar' ? state.selected : todayKey());
     });
 
+    $('#appSettingsBtn').addEventListener('click', openAppSettings);
+    $('#appSettingsMask').addEventListener('click', closeAppSettings);
+    $('#appSettingsClose').addEventListener('click', closeAppSettings);
+    $('#autostartToggle').addEventListener('change', toggleAutostart);
+
     $('#calPrev').addEventListener('click', () => shiftMonth(-1));
     $('#calNext').addEventListener('click', () => shiftMonth(1));
     $('#calToday').addEventListener('click', () => {
@@ -2255,6 +2552,21 @@
     });
 
     $('#dayAddBtn').addEventListener('click', () => openModal(null, state.selected));
+    $('#memoAddBtn').addEventListener('click', () => openMemoModal(null, state.selected));
+    $('#dayMemoList').addEventListener('click', (e) => {
+      const item = e.target.closest('.memo-item');
+      if (!item) return;
+      const id = item.dataset.id;
+      if (e.target.closest('[data-act="memo-delete"]')) {
+        deleteMemo(id);
+        return;
+      }
+      const memo = data.memos.find((m) => m.id === id);
+      if (memo) openMemoModal(memo);
+    });
+    $('#memoCancel').addEventListener('click', closeMemoModal);
+    $('#memoMask').addEventListener('click', closeMemoModal);
+    $('#memoForm').addEventListener('submit', submitMemoForm);
     $('#quickAddForm').addEventListener('submit', (e) => {
       e.preventDefault();
       addQuickTodo();
@@ -2309,6 +2621,27 @@
     $('#exportForm').addEventListener('submit', (e) => {
       e.preventDefault();
       submitExport();
+    });
+
+    $('#memoExportBtn').addEventListener('click', openMemoExportModal);
+    $('#memoExportMask').addEventListener('click', closeMemoExportModal);
+    $('#memoExportCancel').addEventListener('click', closeMemoExportModal);
+    $('#memoExportScope').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-scope]');
+      if (!btn) return;
+      memoExportState.scope = btn.dataset.scope;
+      document.querySelectorAll('#memoExportScope button').forEach((b) => b.classList.toggle('is-active', b === btn));
+      updateMemoExportSummary();
+    });
+    $('#memoExportDate').addEventListener('change', () => {
+      const value = $('#memoExportDate').value;
+      if (!value) return;
+      memoExportState.anchor = value;
+      updateMemoExportSummary();
+    });
+    $('#memoExportForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      submitMemoExport();
     });
 
     $('#pagerPrev').addEventListener('click', () => {
@@ -2495,8 +2828,11 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         if (!$('#modal').classList.contains('hidden')) closeModal();
+        if (!$('#memoModal').classList.contains('hidden')) closeMemoModal();
+        if (!$('#memoExportModal').classList.contains('hidden')) closeMemoExportModal();
         if (!$('#tableModal').classList.contains('hidden')) $('#tableModal').classList.add('hidden');
         if (!$('#aiSettingsModal').classList.contains('hidden')) closeAiSettings();
+        if (!$('#appSettingsModal').classList.contains('hidden')) closeAppSettings();
         if (!$('#aiSaveModal').classList.contains('hidden')) $('#aiSaveModal').classList.add('hidden');
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
@@ -2525,6 +2861,7 @@
         version: 1,
         theme: ['blue', 'khaki', 'mint'].includes(loaded?.theme) ? loaded.theme : 'blue',
         todos: Array.isArray(loaded?.todos) ? loaded.todos : [],
+        memos: Array.isArray(loaded?.memos) ? loaded.memos : [],
         docs: Array.isArray(loaded?.docs) ? loaded.docs : [],
         docCategories: Array.isArray(loaded?.docCategories) ? loaded.docCategories : [],
         notified: loaded?.notified || {},
