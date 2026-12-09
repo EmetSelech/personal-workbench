@@ -2061,3 +2061,41 @@ body.ai-panel-open .toast { right: auto; left: 26px; }
   background: var(--card);
   color: var(--danger, #e05b5b);
 }
+
+/* ---------- 应用设置 / 云端同步 ---------- */
+.settings-card {
+  max-height: min(86vh, 760px);
+  overflow-y: auto;
+}
+
+.settings-divider {
+  height: 1px;
+  margin: 18px 0 14px;
+  background: var(--line, #e6eaf2);
+}
+
+.settings-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.settings-card .field {
+  margin-top: 10px;
+}
+
+.settings-card .field-hint {
+  margin: 4px 0 0;
+}
+
+.sync-actions {
+  display: flex;
+  gap: 8px;
+  margin: 14px 0 4px;
+  flex-wrap: wrap;
+}
+
+.sync-actions .btn {
+  flex: 1 1 auto;
+  min-width: 92px;
+}

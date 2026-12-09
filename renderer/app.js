@@ -15,6 +15,15 @@
   const WEEK_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   const ONE_DAY = 86400000;
   const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+  const emptySyncMeta = () => ({ deleted: {}, themeUpdatedAt: '', providerUpdatedAt: '' });
+  const normalizeSyncMetaLocal = (raw) => {
+    const m = raw && typeof raw === 'object' ? raw : {};
+    return {
+      deleted: m.deleted && typeof m.deleted === 'object' ? m.deleted : {},
+      themeUpdatedAt: typeof m.themeUpdatedAt === 'string' ? m.themeUpdatedAt : '',
+      providerUpdatedAt: typeof m.providerUpdatedAt === 'string' ? m.providerUpdatedAt : ''
+    };
+  };
   const escapeHtml = (s) =>
     String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -33,9 +42,9 @@
   const localApi = {
     async load() {
       try {
-        return JSON.parse(localStorage.getItem(LS_KEY)) || { version: 1, theme: 'blue', todos: [], memos: [], docs: [], docCategories: [], notified: {} };
+        return JSON.parse(localStorage.getItem(LS_KEY)) || { version: 1, theme: 'blue', todos: [], memos: [], docs: [], docCategories: [], notified: {}, syncMeta: emptySyncMeta() };
       } catch {
-        return { version: 1, theme: 'blue', todos: [], memos: [], docs: [], docCategories: [], notified: {} };
+        return { version: 1, theme: 'blue', todos: [], memos: [], docs: [], docCategories: [], notified: {}, syncMeta: emptySyncMeta() };
       }
     },
     async save(next) {
@@ -43,7 +52,7 @@
       return { ok: true };
     },
     async info() {
-      return { version: '1.4.0', dataFile: 'localStorage' };
+      return { version: '1.5.0', dataFile: 'localStorage' };
     },
     async importImage() {
       return new Promise((resolve) => {
@@ -73,6 +82,24 @@
     async setStartup() {
       return { ok: false, packaged: false, supported: false, openAtLogin: false, error: '仅桌面应用可用' };
     },
+    async getSyncConfig() {
+      return {
+        ok: false,
+        config: { enabled: false, serverUrl: '', token: '', deviceName: '', autoSync: false, lastSyncAt: '' },
+        error: '云端同步仅在桌面应用中可用'
+      };
+    },
+    async saveSyncConfig() {
+      return { ok: false, error: '云端同步仅在桌面应用中可用' };
+    },
+    async testSync() {
+      return { ok: false, error: '云端同步仅在桌面应用中可用' };
+    },
+    async syncNow() {
+      return { ok: false, error: '云端同步仅在桌面应用中可用' };
+    },
+    onSyncStatus() {},
+    onSyncData() {},
     async exportDoc(payload) {
       if (payload.format === 'pdf') return { ok: false, error: 'PDF 导出仅在桌面应用中可用' };
       const ext = payload.format === 'md' ? 'md' : payload.format === 'doc' ? 'doc' : 'html';
@@ -156,7 +183,17 @@
     };
   }
 
-  let data = { version: 1, theme: 'blue', todos: [], memos: [], docs: [], docCategories: [], notified: {}, assistant: defaultAssistant() };
+  let data = {
+    version: 1,
+    theme: 'blue',
+    todos: [],
+    memos: [],
+    docs: [],
+    docCategories: [],
+    notified: {},
+    assistant: defaultAssistant(),
+    syncMeta: emptySyncMeta()
+  };
   let saveTimer = null;
   let aiBusy = false;
   let deferredPersist = false;
@@ -193,7 +230,8 @@
       docs: data.docs || [],
       docCategories: data.docCategories || [],
       notified: data.notified || {},
-      assistant: data.assistant
+      assistant: data.assistant,
+      syncMeta: data.syncMeta || emptySyncMeta()
     };
   }
 
@@ -2330,6 +2368,7 @@
   /* ---------------- 应用设置 ---------------- */
   async function openSettings() {
     $('#settingsModal').classList.remove('hidden');
+    loadSyncSettings();
     const toggle = $('#startupToggle');
     const hint = $('#startupHint');
     toggle.checked = false;
@@ -2381,6 +2420,190 @@
       showToast('设置失败', String(err.message || err));
     } finally {
       toggle.disabled = false;
+    }
+  }
+
+  /* ---------------- 云端同步设置 ---------------- */
+  const formatSyncTime = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  function setSyncStatusText(text) {
+    const el = $('#syncStatusHint');
+    if (el) el.textContent = text;
+  }
+
+  async function loadSyncSettings() {
+    const disable = (text) => {
+      ['#syncToggle', '#syncServerUrl', '#syncToken', '#syncDeviceName', '#syncAuto', '#syncTestBtn', '#syncNowBtn', '#syncSaveBtn'].forEach(
+        (sel) => {
+          const el = $(sel);
+          if (el) el.disabled = true;
+        }
+      );
+      setSyncStatusText(text);
+    };
+    if (typeof api.getSyncConfig !== 'function') {
+      disable('当前版本不支持云端同步');
+      return;
+    }
+    try {
+      const res = await api.getSyncConfig();
+      if (!res?.ok) {
+        disable(res?.error || '读取同步配置失败');
+        return;
+      }
+      const cfg = res.config || {};
+      $('#syncToggle').checked = !!cfg.enabled;
+      $('#syncServerUrl').value = cfg.serverUrl || '';
+      $('#syncToken').value = cfg.token || '';
+      $('#syncDeviceName').value = cfg.deviceName || '';
+      $('#syncAuto').checked = cfg.autoSync !== false;
+      setSyncStatusText(
+        cfg.enabled
+          ? cfg.lastSyncAt
+            ? `上次同步：${formatSyncTime(cfg.lastSyncAt)}`
+            : '已启用，等待首次同步'
+          : '未启用'
+      );
+    } catch (err) {
+      disable(`读取同步配置失败：${err.message || err}`);
+    }
+  }
+
+  function readSyncForm() {
+    return {
+      enabled: $('#syncToggle').checked,
+      serverUrl: $('#syncServerUrl').value.trim(),
+      token: $('#syncToken').value.trim(),
+      deviceName: $('#syncDeviceName').value.trim(),
+      autoSync: $('#syncAuto').checked
+    };
+  }
+
+  async function saveSyncForm(showMessage = true) {
+    const payload = readSyncForm();
+    if (payload.enabled && !/^https?:\/\//i.test(payload.serverUrl)) {
+      showToast('请填写服务器地址', '需要以 http:// 或 https:// 开头');
+      return { ok: false, error: '服务器地址格式不正确' };
+    }
+    if (payload.enabled && !payload.token) {
+      showToast('请填写访问令牌');
+      return { ok: false, error: '缺少访问令牌' };
+    }
+    try {
+      const res = await api.saveSyncConfig(payload);
+      if (!res?.ok) {
+        showToast('保存失败', res?.error || '');
+        return res || { ok: false };
+      }
+      if (showMessage) showToast('已保存同步配置', payload.enabled ? '正在后台同步' : '');
+      setSyncStatusText(payload.enabled ? '配置已保存，等待同步' : '未启用');
+      return res;
+    } catch (err) {
+      showToast('保存失败', String(err.message || err));
+      return { ok: false, error: String(err.message || err) };
+    }
+  }
+
+  async function testSyncSettings() {
+    const btn = $('#syncTestBtn');
+    const payload = readSyncForm();
+    if (!payload.serverUrl || !payload.token) {
+      showToast('请先填写服务器地址和访问令牌');
+      return;
+    }
+    const original = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '测试中…';
+    setSyncStatusText('正在连接服务器…');
+    try {
+      const res = await api.testSync({ serverUrl: payload.serverUrl, token: payload.token });
+      if (res?.ok) {
+        setSyncStatusText(`连接成功，服务器当前版本 ${res.revision}`);
+        showToast('连接成功', `服务器版本 ${res.revision}`);
+      } else {
+        setSyncStatusText(`连接失败：${res?.error || '未知错误'}`);
+        showToast('连接失败', res?.error || '');
+      }
+    } catch (err) {
+      setSyncStatusText(`连接失败：${err.message || err}`);
+      showToast('连接失败', String(err.message || err));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = original;
+    }
+  }
+
+  async function syncNowManual() {
+    const btn = $('#syncNowBtn');
+    const original = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '同步中…';
+    try {
+      await saveSyncForm(false);
+      await flushPersist();
+      setSyncStatusText('正在同步…');
+      const res = await api.syncNow();
+      if (res?.ok) {
+        setSyncStatusText(res.changed ? '同步完成，已合并其他设备的修改' : '同步完成，内容已是最新');
+        showToast('同步完成', res.changed ? '已合并其他设备的修改' : '');
+      } else {
+        setSyncStatusText(`同步失败：${res?.error || '未知错误'}`);
+        showToast('同步失败', res?.error || '');
+      }
+    } catch (err) {
+      setSyncStatusText(`同步失败：${err.message || err}`);
+      showToast('同步失败', String(err.message || err));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = original;
+    }
+  }
+
+  function applyCloudData(snap) {
+    if (!snap || typeof snap !== 'object') return;
+    try {
+      data = {
+        version: 1,
+        theme: ['blue', 'khaki', 'mint'].includes(snap.theme) ? snap.theme : 'blue',
+        todos: Array.isArray(snap.todos) ? snap.todos : data.todos,
+        memos: Array.isArray(snap.memos) ? snap.memos : data.memos,
+        docs: Array.isArray(snap.docs) ? snap.docs : data.docs,
+        docCategories: Array.isArray(snap.docCategories) ? snap.docCategories : data.docCategories,
+        notified: snap.notified || data.notified || {},
+        assistant: normalizeAssistant(snap.assistant),
+        syncMeta: normalizeSyncMetaLocal(snap.syncMeta)
+      };
+      applyTheme(data.theme);
+      renderAll();
+      if (state.page === 'docs') renderDocs();
+      renderAiSessions();
+      renderAiMessages();
+      applyPetPosition();
+    } catch (err) {
+      console.error('应用云端数据失败', err);
+    }
+  }
+
+  function bindSyncEvents() {
+    if (typeof api.onSyncStatus === 'function') {
+      api.onSyncStatus((ev) => {
+        if (!ev) return;
+        if (ev.state === 'syncing') setSyncStatusText(ev.message || '正在同步…');
+        else if (ev.state === 'error') setSyncStatusText(`同步失败：${ev.message || '未知错误'}`);
+        else setSyncStatusText(`${ev.message || '同步完成'}${ev.lastSyncAt ? ` · ${formatSyncTime(ev.lastSyncAt)}` : ''}`);
+      });
+    }
+    if (typeof api.onSyncData === 'function') {
+      api.onSyncData((payload) => {
+        if (!payload || !payload.data) return;
+        applyCloudData(payload.data);
+        showToast('云端内容已更新', '已合并其他设备的修改');
+      });
     }
   }
 
@@ -2777,6 +3000,9 @@
     $('#settingsMask').addEventListener('click', closeSettings);
     $('#settingsClose').addEventListener('click', closeSettings);
     $('#startupToggle').addEventListener('change', toggleStartup);
+    $('#syncSaveBtn').addEventListener('click', () => saveSyncForm());
+    $('#syncTestBtn').addEventListener('click', testSyncSettings);
+    $('#syncNowBtn').addEventListener('click', syncNowManual);
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         if (!$('#modal').classList.contains('hidden')) closeModal();
@@ -2797,6 +3023,7 @@
     bindAiUi();
     bindPet();
     bindAssistantEvents();
+    bindSyncEvents();
   }
 
   function shiftMonth(delta) {
@@ -2817,7 +3044,8 @@
         docs: Array.isArray(loaded?.docs) ? loaded.docs : [],
         docCategories: Array.isArray(loaded?.docCategories) ? loaded.docCategories : [],
         notified: loaded?.notified || {},
-        assistant: normalizeAssistant(loaded?.assistant)
+        assistant: normalizeAssistant(loaded?.assistant),
+        syncMeta: normalizeSyncMetaLocal(loaded?.syncMeta)
       };
     } catch (err) {
       showToast('加载数据失败', String(err.message || err));

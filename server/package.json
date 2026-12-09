@@ -1,0 +1,13 @@
+{
+  "name": "personal-workbench-sync",
+  "version": "1.0.0",
+  "private": true,
+  "description": "个人工作台自建同步服务（零依赖）",
+  "main": "sync-server.js",
+  "scripts": {
+    "start": "node sync-server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,10 +1,13 @@
 const { app, BrowserWindow, ipcMain, Notification, Menu, protocol, dialog, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
 const XLSX = require('xlsx');
+const { mergeSync, stampSyncMeta, toSyncPayload, normalizeSyncMeta } = require('./sync-core');
 
 let win = null;
 let data = null;
+let lastSaved = null;
 let reminderTimer = null;
 
 const TODO_COLORS = ['blue', 'orange', 'green', 'purple', 'pink', 'teal'];
@@ -16,6 +19,15 @@ const imagesDir = () => path.join(app.getPath('userData'), 'images');
 protocol.registerSchemesAsPrivileged([
   { scheme: 'appimg', privileges: { standard: true, secure: true, supportFetchAPI: true } }
 ]);
+
+// 允许通过环境变量指定独立数据目录，便于多设备或测试时隔离数据
+if (process.env.WORKBENCH_USER_DATA) {
+  try {
+    app.setPath('userData', path.resolve(process.env.WORKBENCH_USER_DATA));
+  } catch (err) {
+    console.error('设置自定义数据目录失败:', err);
+  }
+}
 
 function defaultAssistant() {
   return {
@@ -37,7 +49,8 @@ function normalizeAssistant(raw) {
         .map((m) => ({
           id: String(m.id || Date.now() + Math.random()),
           text: String(m.text).slice(0, 500),
-          createdAt: typeof m.createdAt === 'string' ? m.createdAt : new Date().toISOString()
+          createdAt: typeof m.createdAt === 'string' ? m.createdAt : new Date().toISOString(),
+          _syncAt: typeof m._syncAt === 'string' ? m._syncAt : ''
         }))
     : [];
   const sessions = Array.isArray(a.sessions)
@@ -66,7 +79,8 @@ function normalizeAssistant(raw) {
                 }))
             : [],
           createdAt: typeof s.createdAt === 'string' ? s.createdAt : new Date().toISOString(),
-          updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt : new Date().toISOString()
+          updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt : new Date().toISOString(),
+          _syncAt: typeof s._syncAt === 'string' ? s._syncAt : ''
         }))
     : [];
   const activeSessionId = sessions.some((s) => s.id === a.activeSessionId) ? a.activeSessionId : sessions[0]?.id || null;
@@ -99,7 +113,8 @@ function defaultData() {
     docs: [],
     docCategories: [],
     notified: {},
-    assistant: defaultAssistant()
+    assistant: defaultAssistant(),
+    syncMeta: normalizeSyncMeta(null)
   };
 }
 
@@ -110,7 +125,8 @@ function normalizeDoc(d) {
     content: typeof d.content === 'string' ? d.content.slice(0, 2000000) : '',
     categoryId: d.categoryId ? String(d.categoryId) : null,
     createdAt: typeof d.createdAt === 'string' ? d.createdAt : new Date().toISOString(),
-    updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : new Date().toISOString()
+    updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : new Date().toISOString(),
+    _syncAt: typeof d._syncAt === 'string' ? d._syncAt : ''
   };
 }
 
@@ -122,7 +138,8 @@ function normalizeMemo(m) {
     title: String(m.title || '未命名备忘录').slice(0, 200),
     note: typeof m.note === 'string' ? m.note.slice(0, 5000) : '',
     createdAt: typeof m.createdAt === 'string' ? m.createdAt : new Date().toISOString(),
-    updatedAt: typeof m.updatedAt === 'string' ? m.updatedAt : new Date().toISOString()
+    updatedAt: typeof m.updatedAt === 'string' ? m.updatedAt : new Date().toISOString(),
+    _syncAt: typeof m._syncAt === 'string' ? m._syncAt : ''
   };
 }
 
@@ -136,7 +153,8 @@ function normalize(raw) {
     .filter((c) => c && typeof c === 'object' && c.name)
     .map((c) => ({
       id: String(c.id || Date.now() + Math.random()),
-      name: String(c.name).slice(0, 30)
+      name: String(c.name).slice(0, 30),
+      _syncAt: typeof c._syncAt === 'string' ? c._syncAt : ''
     }));
   return {
     version: 1,
@@ -157,13 +175,15 @@ function normalize(raw) {
         priority: ['low', 'medium', 'high'].includes(t.priority) ? t.priority : 'medium',
         done: !!t.done,
         doneAt: typeof t.doneAt === 'string' ? t.doneAt : null,
-        createdAt: typeof t.createdAt === 'string' ? t.createdAt : new Date().toISOString()
+        createdAt: typeof t.createdAt === 'string' ? t.createdAt : new Date().toISOString(),
+        _syncAt: typeof t._syncAt === 'string' ? t._syncAt : ''
       })),
     memos: memos.filter((m) => m && typeof m === 'object').map(normalizeMemo),
     docs: docs.filter((d) => d && typeof d === 'object').map(normalizeDoc),
     docCategories,
     notified: raw.notified && typeof raw.notified === 'object' ? raw.notified : {},
-    assistant: normalizeAssistant(raw.assistant)
+    assistant: normalizeAssistant(raw.assistant),
+    syncMeta: normalizeSyncMeta(raw.syncMeta)
   };
 }
 
@@ -178,13 +198,27 @@ function loadData() {
   return defaultData();
 }
 
-function saveData(next) {
-  data = normalize(next);
+function deepClone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function saveData(next, options = {}) {
+  const normalized = normalize(next);
+  let payload = normalized;
+  let changed = false;
+  if (options.stamp !== false) {
+    const result = stampSyncMeta(lastSaved, normalized);
+    payload = result.data;
+    changed = result.changed;
+  }
+  data = payload;
   const file = dataFile();
   const tmp = file + '.tmp';
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
   fs.renameSync(tmp, file);
+  lastSaved = deepClone(data);
+  if (changed && options.stamp !== false) scheduleAutoSync();
 }
 
 const MIME = {
@@ -1407,6 +1441,296 @@ async function runAssistant({ requestId, messages, sender }) {
   }
 }
 
+/* ---------------- 云端同步 ---------------- */
+const syncConfigFile = () => path.join(app.getPath('userData'), 'sync-config.json');
+
+function defaultSyncConfig() {
+  return {
+    enabled: false,
+    serverUrl: '',
+    token: '',
+    deviceName: os.hostname().slice(0, 40),
+    autoSync: true,
+    lastSyncAt: '',
+    lastRevision: 0
+  };
+}
+
+let syncConfig = defaultSyncConfig();
+let syncRunning = null;
+let syncDebounce = null;
+let applyingRemote = false;
+
+function normalizeSyncConfig(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const base = defaultSyncConfig();
+  const url = String(src.serverUrl || '').trim().replace(/\/+$/, '');
+  return {
+    enabled: !!src.enabled,
+    serverUrl: /^https?:\/\//i.test(url) ? url : '',
+    token: String(src.token || '').slice(0, 500),
+    deviceName: String(src.deviceName || base.deviceName).slice(0, 40),
+    autoSync: src.autoSync !== false,
+    lastSyncAt: typeof src.lastSyncAt === 'string' ? src.lastSyncAt : '',
+    lastRevision: Number(src.lastRevision) || 0
+  };
+}
+
+function loadSyncConfig() {
+  try {
+    syncConfig = normalizeSyncConfig(JSON.parse(fs.readFileSync(syncConfigFile(), 'utf8')));
+  } catch {
+    syncConfig = defaultSyncConfig();
+  }
+  return syncConfig;
+}
+
+function persistSyncConfig() {
+  try {
+    fs.mkdirSync(path.dirname(syncConfigFile()), { recursive: true });
+    fs.writeFileSync(syncConfigFile(), JSON.stringify(syncConfig, null, 2), 'utf8');
+  } catch (err) {
+    console.error('保存同步配置失败:', err);
+  }
+}
+
+function sendToRenderer(channel, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+function sendSyncStatus(state, message, extra = {}) {
+  sendToRenderer('sync:status', {
+    state,
+    message,
+    lastSyncAt: syncConfig.lastSyncAt,
+    revision: syncConfig.lastRevision,
+    ...extra
+  });
+}
+
+function friendlySyncError(err, status) {
+  if (status === 401) return '访问令牌不正确';
+  if (status === 404) return '同步接口不存在，请检查服务器地址';
+  if (status === 413) return '同步数据过大，服务器拒绝了请求';
+  const text = String((err && err.message) || err || '');
+  if (err && err.name === 'AbortError') return '连接超时，请检查服务器状态';
+  if (/aborted/i.test(text)) return '连接超时，请检查服务器状态';
+  if (/fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN/i.test(text)) {
+    return '无法连接服务器，请检查地址、端口和防火墙';
+  }
+  return text || '同步失败';
+}
+
+async function syncRequest(pathname, options = {}) {
+  const cfg = options.config || syncConfig;
+  const base = String(cfg.serverUrl || '').replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(base)) throw new Error('请填写以 http:// 或 https:// 开头的服务器地址');
+  if (!cfg.token) throw new Error('请填写访问令牌');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeout || 20000);
+  try {
+    return await fetch(`${base}${pathname}`, {
+      method: options.method || 'GET',
+      headers: {
+        Authorization: `Bearer ${cfg.token}`,
+        'X-Device-Name': encodeURIComponent(cfg.deviceName || ''),
+        ...(options.headers || {})
+      },
+      body: options.body,
+      signal: controller.signal
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readJsonSafe(res) {
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+async function fetchRemoteState() {
+  const res = await syncRequest('/api/state');
+  const body = await readJsonSafe(res);
+  if (!res.ok) throw new Error(friendlySyncError(body && body.error, res.status));
+  return body || { revision: 0, data: null, images: [] };
+}
+
+async function putRemoteState(baseRevision, payload) {
+  const res = await syncRequest('/api/state', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ baseRevision, data: payload }),
+    timeout: 60000
+  });
+  const body = await readJsonSafe(res);
+  return { status: res.status, body: body || {} };
+}
+
+function applyRemotePayload(payload) {
+  const a = payload.assistant && typeof payload.assistant === 'object' ? payload.assistant : {};
+  const current = data.assistant && typeof data.assistant === 'object' ? data.assistant : defaultAssistant();
+  const sessions = Array.isArray(a.sessions) ? a.sessions : [];
+  const activeSessionId = sessions.some((s) => s.id === current.activeSessionId)
+    ? current.activeSessionId
+    : sessions[0]?.id || null;
+  return {
+    version: 1,
+    theme: payload.theme,
+    todos: payload.todos,
+    memos: payload.memos,
+    docs: payload.docs,
+    docCategories: payload.docCategories,
+    notified: data.notified,
+    assistant: {
+      provider: a.provider,
+      memory: a.memory,
+      sessions,
+      activeSessionId,
+      pet: current.pet
+    },
+    syncMeta: payload.syncMeta
+  };
+}
+
+function listLocalImages() {
+  try {
+    return fs
+      .readdirSync(imagesDir())
+      .filter((name) => /^[A-Za-z0-9._-]+$/.test(name))
+      .map((name) => {
+        const st = fs.statSync(path.join(imagesDir(), name));
+        return { name, size: st.size };
+      });
+  } catch {
+    return [];
+  }
+}
+
+async function syncImages(remoteImages) {
+  const maxSize = 32 * 1024 * 1024;
+  const local = listLocalImages();
+  const localMap = new Map(local.map((item) => [item.name, item.size]));
+  const remoteMap = new Map(
+    (Array.isArray(remoteImages) ? remoteImages : [])
+      .filter((item) => item && typeof item.name === 'string' && /^[A-Za-z0-9._-]+$/.test(item.name))
+      .map((item) => [item.name, Number(item.size) || 0])
+  );
+  fs.mkdirSync(imagesDir(), { recursive: true });
+
+  for (const [name, size] of remoteMap) {
+    if (size > maxSize || localMap.get(name) === size) continue;
+    const res = await syncRequest(`/api/images/${encodeURIComponent(name)}`, { timeout: 60000 });
+    if (!res.ok) continue;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length || buf.length > maxSize) continue;
+    fs.writeFileSync(path.join(imagesDir(), name), buf);
+  }
+
+  for (const item of local) {
+    if (item.size > maxSize || remoteMap.get(item.name) === item.size) continue;
+    const buf = fs.readFileSync(path.join(imagesDir(), item.name));
+    await syncRequest(`/api/images/${encodeURIComponent(item.name)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: buf,
+      timeout: 60000
+    });
+  }
+}
+
+function scheduleAutoSync() {
+  if (applyingRemote) return;
+  if (!syncConfig.enabled || !syncConfig.autoSync) return;
+  clearTimeout(syncDebounce);
+  syncDebounce = setTimeout(() => runSync('auto'), 2500);
+}
+
+async function testSyncConnection({ serverUrl, token }) {
+  try {
+    const res = await syncRequest('/api/health', {
+      config: { serverUrl, token, deviceName: syncConfig.deviceName }
+    });
+    const body = await readJsonSafe(res);
+    if (!res.ok) return { ok: false, error: friendlySyncError(body && body.error, res.status) };
+    return {
+      ok: true,
+      revision: Number(body && body.revision) || 0,
+      images: Number(body && body.images) || 0
+    };
+  } catch (err) {
+    return { ok: false, error: friendlySyncError(err) };
+  }
+}
+
+async function runSync(reason = 'auto') {
+  if (syncRunning) return syncRunning;
+  if (!syncConfig.enabled) return { ok: false, error: '云端同步未启用' };
+  if (!syncConfig.serverUrl || !syncConfig.token) {
+    return { ok: false, error: '请先填写服务器地址和访问令牌' };
+  }
+
+  syncRunning = (async () => {
+    sendSyncStatus('syncing', reason === 'manual' ? '正在同步…' : '正在自动同步…');
+    try {
+      let remote = await fetchRemoteState();
+      let merged = remote.data ? mergeSync(toSyncPayload(data), remote.data) : toSyncPayload(data);
+      let revision = Number(remote.revision) || 0;
+      let result = await putRemoteState(revision, merged);
+
+      let retries = 0;
+      while (result.status === 409 && retries < 2) {
+        retries += 1;
+        remote = result.body && result.body.data ? result.body : await fetchRemoteState();
+        merged = remote.data ? mergeSync(toSyncPayload(data), remote.data) : toSyncPayload(data);
+        revision = Number(remote.revision) || 0;
+        result = await putRemoteState(revision, merged);
+      }
+      if (result.status !== 200) {
+        throw new Error(friendlySyncError(result.body && result.body.error, result.status));
+      }
+
+      const changed = JSON.stringify(toSyncPayload(data)) !== JSON.stringify(merged);
+      if (changed) {
+        applyingRemote = true;
+        try {
+          saveData(applyRemotePayload(merged), { stamp: false });
+        } finally {
+          applyingRemote = false;
+        }
+      }
+
+      let imageFailed = false;
+      try {
+        await syncImages(remote.images || []);
+      } catch (err) {
+        console.error('同步图片失败:', err);
+        imageFailed = true;
+      }
+
+      syncConfig.lastSyncAt = new Date().toISOString();
+      syncConfig.lastRevision = Number(result.body.revision) || revision + 1;
+      persistSyncConfig();
+
+      if (changed) sendToRenderer('sync:data', { data: deepClone(data), changed: true, reason });
+      const message = imageFailed ? '同步完成，但图片同步失败' : '同步完成';
+      sendSyncStatus('idle', message, { changed });
+      return { ok: true, changed, message };
+    } catch (err) {
+      const message = friendlySyncError(err);
+      sendSyncStatus('error', message);
+      return { ok: false, error: message };
+    } finally {
+      syncRunning = null;
+    }
+  })();
+
+  return syncRunning;
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1320,
@@ -1461,6 +1785,8 @@ if (!gotLock) {
     Menu.setApplicationMenu(null);
     app.setAppUserModelId('com.molin.personalworkbench');
     data = loadData();
+    lastSaved = deepClone(data);
+    loadSyncConfig();
 
     ipcMain.handle('data:load', () => data);
     ipcMain.handle('data:save', (_event, next) => {
@@ -1508,6 +1834,31 @@ if (!gotLock) {
         return { ok: false, packaged: true, supported: true, openAtLogin: false, error: String(err.message || err) };
       }
     });
+
+    ipcMain.handle('sync:getConfig', () => ({
+      ok: true,
+      config: {
+        enabled: syncConfig.enabled,
+        serverUrl: syncConfig.serverUrl,
+        token: syncConfig.token,
+        deviceName: syncConfig.deviceName,
+        autoSync: syncConfig.autoSync,
+        lastSyncAt: syncConfig.lastSyncAt,
+        lastRevision: syncConfig.lastRevision
+      }
+    }));
+    ipcMain.handle('sync:saveConfig', (_event, patch) => {
+      const next = normalizeSyncConfig({ ...syncConfig, ...(patch && typeof patch === 'object' ? patch : {}) });
+      syncConfig = next;
+      persistSyncConfig();
+      clearTimeout(syncDebounce);
+      if (syncConfig.enabled && syncConfig.autoSync) {
+        syncDebounce = setTimeout(() => runSync('config'), 300);
+      }
+      return { ok: true, config: { ...syncConfig } };
+    });
+    ipcMain.handle('sync:test', (_event, config) => testSyncConnection(config || {}));
+    ipcMain.handle('sync:now', () => runSync('manual'));
 
     protocol.registerFileProtocol('appimg', (request, callback) => {
       try {
@@ -1713,6 +2064,14 @@ if (!gotLock) {
     createWindow();
     reminderTimer = setInterval(checkReminders, 15 * 1000);
     setTimeout(checkReminders, 2000);
+
+    // 启动后自动拉取云端最新内容，并定期检查其他设备的修改
+    setTimeout(() => {
+      if (syncConfig.enabled && syncConfig.autoSync) runSync('startup');
+    }, 3000);
+    setInterval(() => {
+      if (syncConfig.enabled && syncConfig.autoSync && !syncRunning) runSync('interval');
+    }, 5 * 60 * 1000);
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();

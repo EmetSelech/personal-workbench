@@ -631,7 +631,7 @@
 
   <div class="modal hidden" id="settingsModal">
     <div class="modal-mask" id="settingsMask"></div>
-    <div class="modal-card small">
+    <div class="modal-card small settings-card">
       <h2>应用设置</h2>
       <p class="modal-sub">通用设置，修改后立即生效</p>
       <label class="switch-row">
@@ -639,6 +639,40 @@
         <span>开机时自动启动个人工作台</span>
       </label>
       <p class="field-hint" id="startupHint">正在读取系统设置...</p>
+
+      <div class="settings-divider"></div>
+      <h3 class="settings-title">云端同步</h3>
+      <p class="field-hint">
+        把主题、待办、备忘录、文档、AI 设置同步到你自己的服务器；其他设备填写相同的地址和令牌即可互通。
+      </p>
+      <label class="switch-row">
+        <input type="checkbox" id="syncToggle" />
+        <span>启用云端同步</span>
+      </label>
+      <label class="field">
+        <span>服务器地址</span>
+        <input type="text" id="syncServerUrl" placeholder="https://你的服务器:8787" autocomplete="off" />
+      </label>
+      <label class="field">
+        <span>访问令牌</span>
+        <input type="password" id="syncToken" placeholder="与服务端的 SYNC_TOKEN 一致" autocomplete="off" />
+      </label>
+      <label class="field">
+        <span>设备名称</span>
+        <input type="text" id="syncDeviceName" placeholder="例如：台式机 / 笔记本" maxlength="40" />
+      </label>
+      <label class="switch-row">
+        <input type="checkbox" id="syncAuto" />
+        <span>自动同步（启动时与修改后）</span>
+      </label>
+      <p class="field-hint" id="syncStatusHint">未启用</p>
+      <div class="sync-actions">
+        <button type="button" class="btn btn-ghost" id="syncTestBtn">测试连接</button>
+        <button type="button" class="btn btn-ghost" id="syncNowBtn">立即同步</button>
+        <button type="button" class="btn btn-primary" id="syncSaveBtn">保存配置</button>
+      </div>
+      <p class="field-hint">提示：AI 密钥会随设置一起同步，请为同步服务启用 HTTPS 并妥善保管访问令牌。</p>
+
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost" id="settingsClose">关闭</button>
       </div>
