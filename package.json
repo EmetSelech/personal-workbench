@@ -8,7 +8,8 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win --publish never"
+    "dist": "electron-builder --win --publish never",
+    "postinstall": "node scripts/ensure-electron.js"
   },
   "devDependencies": {
     "electron": "^33.0.0",
