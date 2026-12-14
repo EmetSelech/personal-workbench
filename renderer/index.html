@@ -72,6 +72,10 @@
           <p class="page-sub" id="pageSub"></p>
         </div>
         <div class="topbar-actions">
+          <button class="icon-btn update-btn hidden" id="updateBtn" title="有新版本可用" aria-label="有新版本可用">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/></svg>
+            <i class="update-dot"></i>
+          </button>
           <button class="icon-btn" id="settingsBtn" title="应用设置" aria-label="应用设置">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></svg>
           </button>
@@ -671,6 +675,27 @@
       </div>
       <p class="field-hint">提示：AI 密钥会随设置一起同步，请为同步服务启用 HTTPS 并妥善保管访问令牌。</p>
 
+      <div class="settings-divider"></div>
+      <h3 class="settings-title">版本更新</h3>
+      <p class="field-hint" id="updateVersionHint">当前版本：—</p>
+      <label class="switch-row">
+        <input type="checkbox" id="updateAuto" />
+        <span>启动时自动检查新版本</span>
+      </label>
+      <label class="field">
+        <span>更新源</span>
+        <input type="text" id="updateSource" placeholder="GitHub Releases API 地址" autocomplete="off" />
+      </label>
+      <label class="field">
+        <span>GitHub Token（私有仓库必填）</span>
+        <input type="password" id="updateToken" placeholder="只读权限的 Personal Access Token" autocomplete="off" />
+      </label>
+      <p class="field-hint" id="updateStatusHint">未检查</p>
+      <div class="sync-actions">
+        <button type="button" class="btn btn-ghost" id="updateCheckBtn">检查更新</button>
+        <button type="button" class="btn btn-primary" id="updateSaveBtn">保存更新设置</button>
+      </div>
+
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost" id="settingsClose">关闭</button>
       </div>
@@ -696,6 +721,22 @@
         <button type="submit" class="btn btn-primary">插入</button>
       </div>
     </form>
+  </div>
+
+  <div class="modal hidden" id="updateModal">
+    <div class="modal-mask" id="updateMask"></div>
+    <div class="modal-card small update-card">
+      <h2>发现新版本 <span class="update-version" id="updateVersion">-</span></h2>
+      <p class="modal-sub" id="updateCurrentHint">当前版本 -</p>
+      <div class="update-notes" id="updateNotes"></div>
+      <div class="update-progress hidden" id="updateProgress"><i id="updateProgressBar"></i></div>
+      <p class="field-hint" id="updateProgressHint"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="updateLaterBtn">稍后</button>
+        <button type="button" class="btn btn-ghost" id="updateSkipBtn">跳过此版本</button>
+        <button type="button" class="btn btn-primary" id="updateInstallBtn">立即更新</button>
+      </div>
+    </div>
   </div>
 
   <div class="toast" id="toast"></div>

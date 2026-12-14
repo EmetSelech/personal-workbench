@@ -1,0 +1,76 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const {
+  normalizeVersion,
+  compareVersions,
+  isNewer,
+  parseRelease,
+  pickAsset,
+  normalizeUpdateConfig
+} = require('./update-core');
+
+test('版本号解析支持 v 前缀', () => {
+  assert.deepStrictEqual(normalizeVersion('v1.6.0'), [1, 6, 0]);
+  assert.deepStrictEqual(normalizeVersion('2.0.10'), [2, 0, 10]);
+  assert.strictEqual(normalizeVersion('abc'), null);
+});
+
+test('版本比较按数值而非字符串', () => {
+  assert.strictEqual(compareVersions('1.10.0', '1.9.9'), 1);
+  assert.strictEqual(compareVersions('1.6.0', 'v1.6.0'), 0);
+  assert.strictEqual(compareVersions('1.5.0', '1.6.0'), -1);
+  assert.strictEqual(isNewer('1.7.0', '1.6.0'), true);
+  assert.strictEqual(isNewer('1.6.0', '1.6.0'), false);
+});
+
+test('解析 GitHub Release 返回', () => {
+  const rel = parseRelease({
+    tag_name: 'v1.7.0',
+    body: '更新说明',
+    html_url: 'https://github.com/x/y/releases/tag/v1.7.0',
+    assets: [
+      { name: 'PersonalWorkbench-Setup-1.7.0.exe', browser_download_url: 'https://e/setup.exe', size: 100 },
+      { name: 'PersonalWorkbench-1.7.0-arm64.dmg', browser_download_url: 'https://e/arm.dmg', size: 200 }
+    ]
+  });
+  assert.strictEqual(rel.version, '1.7.0');
+  assert.strictEqual(rel.assets.length, 2);
+  assert.strictEqual(rel.pageUrl, 'https://github.com/x/y/releases/tag/v1.7.0');
+  assert.strictEqual(parseRelease({ tag_name: 'nope' }), null);
+});
+
+test('Windows 优先选择 Setup 安装器', () => {
+  const rel = parseRelease({
+    tag_name: 'v1.7.0',
+    assets: [
+      { name: 'PersonalWorkbench-1.7.0.exe', browser_download_url: 'u1' },
+      { name: 'PersonalWorkbench-Setup-1.7.0.exe', browser_download_url: 'u2' }
+    ]
+  });
+  assert.strictEqual(pickAsset(rel, 'win32', 'x64').url, 'u2');
+});
+
+test('macOS 按架构挑选 dmg', () => {
+  const rel = parseRelease({
+    tag_name: 'v1.7.0',
+    assets: [
+      { name: 'PersonalWorkbench-1.7.0-x64.dmg', browser_download_url: 'intel' },
+      { name: 'PersonalWorkbench-1.7.0-arm64.dmg', browser_download_url: 'apple' }
+    ]
+  });
+  assert.strictEqual(pickAsset(rel, 'darwin', 'arm64').url, 'apple');
+  assert.strictEqual(pickAsset(rel, 'darwin', 'x64').url, 'intel');
+});
+
+test('无匹配资产时返回 null', () => {
+  const rel = parseRelease({ tag_name: 'v1.7.0', assets: [{ name: 'readme.txt', browser_download_url: 'u' }] });
+  assert.strictEqual(pickAsset(rel, 'win32', 'x64'), null);
+});
+
+test('更新配置归一化与默认值', () => {
+  const cfg = normalizeUpdateConfig({ enabled: false, token: '  abc  ', skippedVersion: 'v1.6.0' });
+  assert.strictEqual(cfg.enabled, false);
+  assert.strictEqual(cfg.token, 'abc');
+  assert.strictEqual(cfg.skippedVersion, '1.6.0');
+  assert.match(cfg.sourceUrl, /^https:\/\/api\.github\.com/);
+});

@@ -2,8 +2,16 @@ const { app, BrowserWindow, ipcMain, Notification, Menu, protocol, dialog, shell
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
+const { spawn } = require('node:child_process');
 const XLSX = require('xlsx');
 const { mergeSync, stampSyncMeta, toSyncPayload, normalizeSyncMeta } = require('./sync-core');
+const {
+  isNewer,
+  parseRelease,
+  pickAsset,
+  defaultUpdateConfig,
+  normalizeUpdateConfig
+} = require('./update-core');
 
 let win = null;
 let data = null;
@@ -1731,6 +1739,174 @@ async function runSync(reason = 'auto') {
   return syncRunning;
 }
 
+/* ---------------- 版本更新 ---------------- */
+const updateConfigFile = () => path.join(app.getPath('userData'), 'update-config.json');
+let updateConfig = defaultUpdateConfig();
+let latestRelease = null;
+let updateChecking = null;
+
+function loadUpdateConfig() {
+  try {
+    updateConfig = normalizeUpdateConfig(JSON.parse(fs.readFileSync(updateConfigFile(), 'utf8')));
+  } catch {
+    updateConfig = defaultUpdateConfig();
+  }
+  return updateConfig;
+}
+
+function persistUpdateConfig() {
+  try {
+    fs.mkdirSync(path.dirname(updateConfigFile()), { recursive: true });
+    fs.writeFileSync(updateConfigFile(), JSON.stringify(updateConfig, null, 2), 'utf8');
+  } catch (err) {
+    console.error('保存更新配置失败:', err);
+  }
+}
+
+function updateHeaders() {
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': `PersonalWorkbench/${app.getVersion()}`
+  };
+  if (updateConfig.token) headers.Authorization = `Bearer ${updateConfig.token}`;
+  return headers;
+}
+
+async function fetchReleaseInfo() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(updateConfig.sourceUrl, { headers: updateHeaders(), signal: controller.signal });
+    if (res.status === 401 || res.status === 404) {
+      throw new Error('未获取到发布信息：私有仓库需要在设置里填写 GitHub Token');
+    }
+    if (!res.ok) throw new Error(`请求失败（HTTP ${res.status}）`);
+    const release = parseRelease(await res.json());
+    if (!release) throw new Error('发布信息格式不正确');
+    return release;
+  } catch (err) {
+    if (err.name === 'AbortError') throw new Error('检查更新超时，请检查网络');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function updateSummary(release, ignoreSkip = false) {
+  const current = app.getVersion();
+  const skipped = !ignoreSkip && release.version === updateConfig.skippedVersion;
+  const asset = pickAsset(release, process.platform, process.arch);
+  return {
+    ok: true,
+    currentVersion: current,
+    latestVersion: release.version,
+    hasUpdate: isNewer(release.version, current) && !skipped,
+    skipped,
+    notes: String(release.notes || '').slice(0, 4000),
+    pageUrl: release.pageUrl || '',
+    assetName: asset ? asset.name : '',
+    canInstall: !!asset
+  };
+}
+
+async function checkForUpdates({ manual = false } = {}) {
+  if (updateChecking) return updateChecking;
+  if (!updateConfig.enabled && !manual) {
+    return { ok: true, disabled: true, hasUpdate: false, currentVersion: app.getVersion() };
+  }
+  updateChecking = (async () => {
+    try {
+      const release = await fetchReleaseInfo();
+      latestRelease = release;
+      updateConfig.lastCheckAt = new Date().toISOString();
+      updateConfig.latestVersion = release.version;
+      persistUpdateConfig();
+      return updateSummary(release, manual);
+    } catch (err) {
+      return { ok: false, error: String(err.message || err), currentVersion: app.getVersion() };
+    } finally {
+      updateChecking = null;
+    }
+  })();
+  return updateChecking;
+}
+
+async function downloadAndInstallUpdate() {
+  if (!latestRelease) {
+    const checked = await checkForUpdates({ manual: true });
+    if (!checked.ok || !checked.hasUpdate) return checked.ok ? { ok: false, error: '当前已是最新版本' } : checked;
+  }
+  const asset = pickAsset(latestRelease, process.platform, process.arch);
+  if (!asset) return { ok: false, error: '该版本没有适配当前系统的安装包' };
+
+  const dir = path.join(os.tmpdir(), 'personal-workbench-update');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, asset.name);
+
+  try {
+    sendToRenderer('update:progress', { percent: 0, received: 0, total: asset.size });
+    const headers = updateHeaders();
+    // 私有仓库的资产必须走 API 地址并声明二进制
+    const useApi = !!updateConfig.token && asset.apiUrl;
+    if (useApi) headers.Accept = 'application/octet-stream';
+    const res = await fetch(useApi ? asset.apiUrl : asset.url, { headers, redirect: 'follow' });
+    if (!res.ok) throw new Error(`下载失败（HTTP ${res.status}）`);
+
+    const total = Number(res.headers.get('content-length')) || asset.size || 0;
+    const reader = res.body.getReader();
+    const chunks = [];
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(Buffer.from(value));
+      received += value.length;
+      sendToRenderer('update:progress', {
+        percent: total ? Math.min(100, Math.round((received / total) * 100)) : 0,
+        received,
+        total
+      });
+    }
+    fs.writeFileSync(file, Buffer.concat(chunks));
+    sendToRenderer('update:progress', { percent: 100, received, total });
+
+    if (process.platform === 'win32') {
+      // 启动安装程序后退出，安装包会覆盖原程序
+      const child = spawn(file, [], { detached: true, stdio: 'ignore' });
+      child.unref();
+      setTimeout(() => app.quit(), 800);
+      return { ok: true, launched: true, file, version: latestRelease.version };
+    }
+    if (process.platform === 'darwin') {
+      await shell.openPath(file);
+      return {
+        ok: true,
+        launched: true,
+        file,
+        version: latestRelease.version,
+        hint: '已打开 dmg，请把「个人工作台」拖到「应用程序」完成覆盖安装'
+      };
+    }
+    shell.showItemInFolder(file);
+    return { ok: true, file, version: latestRelease.version, hint: '请在文件管理器中运行该安装包' };
+  } catch (err) {
+    return { ok: false, error: String(err.message || err) };
+  }
+}
+
+function startUpdateTimer() {
+  setTimeout(async () => {
+    if (!updateConfig.enabled || !updateConfig.autoCheck || !app.isPackaged) return;
+    const res = await checkForUpdates();
+    if (res.ok && res.hasUpdate) sendToRenderer('update:available', res);
+  }, 10000);
+  setInterval(async () => {
+    if (!updateConfig.enabled || !updateConfig.autoCheck || !app.isPackaged) return;
+    const res = await checkForUpdates();
+    if (res.ok && res.hasUpdate) sendToRenderer('update:available', res);
+  }, 6 * 60 * 60 * 1000);
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1320,
@@ -1787,6 +1963,7 @@ if (!gotLock) {
     data = loadData();
     lastSaved = deepClone(data);
     loadSyncConfig();
+    loadUpdateConfig();
 
     ipcMain.handle('data:load', () => data);
     ipcMain.handle('data:save', (_event, next) => {
@@ -1835,6 +2012,33 @@ if (!gotLock) {
       } catch (err) {
         return { ok: false, packaged: true, supported: true, openAtLogin: false, error: String(err.message || err) };
       }
+    });
+
+    ipcMain.handle('update:getConfig', () => ({
+      ok: true,
+      packaged: app.isPackaged,
+      version: app.getVersion(),
+      config: { ...updateConfig }
+    }));
+    ipcMain.handle('update:saveConfig', (_event, patch) => {
+      updateConfig = normalizeUpdateConfig({ ...updateConfig, ...(patch && typeof patch === 'object' ? patch : {}) });
+      persistUpdateConfig();
+      return { ok: true, config: { ...updateConfig } };
+    });
+    ipcMain.handle('update:check', (_event, manual) => checkForUpdates({ manual: !!manual }));
+    ipcMain.handle('update:install', () => downloadAndInstallUpdate());
+    ipcMain.handle('update:skip', () => {
+      updateConfig.skippedVersion = updateConfig.latestVersion || '';
+      persistUpdateConfig();
+      return { ok: true };
+    });
+    ipcMain.handle('update:openPage', async () => {
+      const url = (latestRelease && latestRelease.pageUrl) || '';
+      if (/^https?:\/\//i.test(url)) {
+        await shell.openExternal(url);
+        return { ok: true };
+      }
+      return { ok: false, error: '暂无可打开的发布页面' };
     });
 
     ipcMain.handle('sync:getConfig', () => ({
@@ -2066,6 +2270,7 @@ if (!gotLock) {
     createWindow();
     reminderTimer = setInterval(checkReminders, 15 * 1000);
     setTimeout(checkReminders, 2000);
+    startUpdateTimer();
 
     // 启动后自动拉取云端最新内容，并定期检查其他设备的修改
     setTimeout(() => {

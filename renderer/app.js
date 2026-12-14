@@ -52,7 +52,7 @@
       return { ok: true };
     },
     async info() {
-      return { version: '1.5.0', dataFile: 'localStorage' };
+      return { version: '1.7.0', dataFile: 'localStorage' };
     },
     async importImage() {
       return new Promise((resolve) => {
@@ -2557,6 +2557,7 @@
   async function openSettings() {
     $('#settingsModal').classList.remove('hidden');
     loadSyncSettings();
+    loadUpdateSettings();
     const toggle = $('#startupToggle');
     const hint = $('#startupHint');
     toggle.checked = false;
@@ -2749,6 +2750,200 @@
     } finally {
       btn.disabled = false;
       btn.textContent = original;
+    }
+  }
+
+  /* ---------------- 版本更新 ---------------- */
+  let currentUpdateInfo = null;
+
+  const setUpdateStatus = (text) => {
+    const el = $('#updateStatusHint');
+    if (el) el.textContent = text;
+  };
+
+  async function loadUpdateSettings() {
+    const fields = ['#updateAuto', '#updateSource', '#updateToken', '#updateCheckBtn', '#updateSaveBtn'];
+    if (typeof api.getUpdateConfig !== 'function') {
+      fields.forEach((sel) => {
+        const el = $(sel);
+        if (el) el.disabled = true;
+      });
+      setUpdateStatus('当前版本不支持在线更新');
+      return;
+    }
+    try {
+      const res = await api.getUpdateConfig();
+      if (!res?.ok) {
+        setUpdateStatus(res?.error || '读取更新配置失败');
+        return;
+      }
+      const cfg = res.config || {};
+      const versionHint = $('#updateVersionHint');
+      if (versionHint) versionHint.textContent = `当前版本：v${res.version || '-'}${res.packaged ? '' : '（开发模式）'}`;
+      $('#updateAuto').checked = cfg.autoCheck !== false;
+      $('#updateSource').value = cfg.sourceUrl || '';
+      $('#updateToken').value = cfg.token || '';
+      setUpdateStatus(
+        cfg.lastCheckAt
+          ? `上次检查：${formatSyncTime(cfg.lastCheckAt)}${cfg.latestVersion ? ` · 最新 v${cfg.latestVersion}` : ''}`
+          : '未检查'
+      );
+    } catch (err) {
+      setUpdateStatus(`读取更新配置失败：${err.message || err}`);
+    }
+  }
+
+  async function saveUpdateSettings(showMessage = true) {
+    if (typeof api.saveUpdateConfig !== 'function') return { ok: false };
+    const payload = {
+      enabled: true,
+      autoCheck: $('#updateAuto').checked,
+      sourceUrl: $('#updateSource').value.trim(),
+      token: $('#updateToken').value.trim()
+    };
+    try {
+      const res = await api.saveUpdateConfig(payload);
+      if (!res?.ok) {
+        showToast('保存失败', res?.error || '');
+        return res || { ok: false };
+      }
+      if (showMessage) showToast('已保存更新设置');
+      return res;
+    } catch (err) {
+      showToast('保存失败', String(err.message || err));
+      return { ok: false, error: String(err.message || err) };
+    }
+  }
+
+  function showUpdateDot() {
+    const btn = $('#updateBtn');
+    if (btn) btn.classList.remove('hidden');
+  }
+
+  function renderUpdateModal(info) {
+    currentUpdateInfo = info;
+    $('#updateVersion').textContent = `v${info.latestVersion}`;
+    $('#updateCurrentHint').textContent = `当前版本 v${info.currentVersion}`;
+    $('#updateNotes').textContent = (info.notes || '').trim() || '本次更新没有附加说明。';
+    $('#updateProgress').classList.add('hidden');
+    $('#updateProgressBar').style.width = '0%';
+    $('#updateProgressHint').textContent = info.assetName ? `安装包：${info.assetName}` : '';
+    const installBtn = $('#updateInstallBtn');
+    installBtn.disabled = !info.canInstall;
+    installBtn.textContent = '立即更新';
+    $('#updateSkipBtn').disabled = false;
+    $('#updateModal').classList.remove('hidden');
+  }
+
+  function closeUpdateModal() {
+    $('#updateModal').classList.add('hidden');
+  }
+
+  async function checkUpdateManual() {
+    const btn = $('#updateCheckBtn');
+    const original = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '检查中…';
+    setUpdateStatus('正在检查新版本…');
+    try {
+      await saveUpdateSettings(false);
+      const res = await api.checkUpdate(true);
+      if (!res?.ok) {
+        setUpdateStatus(`检查失败：${res?.error || '未知错误'}`);
+        showToast('检查更新失败', res?.error || '');
+        return;
+      }
+      if (res.hasUpdate) {
+        setUpdateStatus(`发现新版本 v${res.latestVersion}`);
+        showUpdateDot();
+        renderUpdateModal(res);
+      } else {
+        setUpdateStatus(`已是最新版本 v${res.currentVersion}`);
+        showToast('已是最新版本', `当前 v${res.currentVersion}`);
+      }
+    } catch (err) {
+      setUpdateStatus(`检查失败：${err.message || err}`);
+      showToast('检查更新失败', String(err.message || err));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = original;
+    }
+  }
+
+  async function installUpdate() {
+    if (!currentUpdateInfo) return;
+    const btn = $('#updateInstallBtn');
+    btn.disabled = true;
+    btn.textContent = '准备下载…';
+    $('#updateSkipBtn').disabled = true;
+    $('#updateProgress').classList.remove('hidden');
+    $('#updateProgressHint').textContent = '正在下载安装包…';
+    try {
+      const res = await api.installUpdate();
+      if (!res?.ok) {
+        $('#updateProgressHint').textContent = `更新失败：${res?.error || '未知错误'}`;
+        showToast('更新失败', res?.error || '');
+        btn.disabled = false;
+        btn.textContent = '重试';
+        $('#updateSkipBtn').disabled = false;
+        return;
+      }
+      if (res.hint) {
+        $('#updateProgressHint').textContent = res.hint;
+        showToast('安装包已打开', res.hint);
+        btn.textContent = '已完成';
+      } else {
+        $('#updateProgressHint').textContent = '正在启动安装程序，应用即将退出…';
+      }
+    } catch (err) {
+      $('#updateProgressHint').textContent = `更新失败：${err.message || err}`;
+      showToast('更新失败', String(err.message || err));
+      btn.disabled = false;
+      btn.textContent = '重试';
+      $('#updateSkipBtn').disabled = false;
+    }
+  }
+
+  async function skipThisVersion() {
+    if (typeof api.skipUpdate === 'function') {
+      try {
+        await api.skipUpdate();
+      } catch {
+        /* 忽略 */
+      }
+    }
+    closeUpdateModal();
+    showToast('已跳过该版本', '下次发布新版本时会再次提示');
+  }
+
+  function bindUpdateEvents() {
+    $('#updateBtn').addEventListener('click', () => {
+      if (currentUpdateInfo) renderUpdateModal(currentUpdateInfo);
+      else checkUpdateManual();
+    });
+    $('#updateCheckBtn').addEventListener('click', checkUpdateManual);
+    $('#updateSaveBtn').addEventListener('click', () => saveUpdateSettings(true));
+    $('#updateInstallBtn').addEventListener('click', installUpdate);
+    $('#updateSkipBtn').addEventListener('click', skipThisVersion);
+    $('#updateLaterBtn').addEventListener('click', closeUpdateModal);
+    $('#updateMask').addEventListener('click', closeUpdateModal);
+
+    if (typeof api.onUpdateAvailable === 'function') {
+      api.onUpdateAvailable((info) => {
+        if (!info) return;
+        showUpdateDot();
+        setUpdateStatus(`发现新版本 v${info.latestVersion}`);
+        renderUpdateModal(info);
+      });
+    }
+    if (typeof api.onUpdateProgress === 'function') {
+      api.onUpdateProgress((p) => {
+        if (!p) return;
+        $('#updateProgress').classList.remove('hidden');
+        $('#updateProgressBar').style.width = `${p.percent || 0}%`;
+        if (p.percent < 100) $('#updateProgressHint').textContent = `正在下载安装包… ${p.percent || 0}%`;
+        else $('#updateProgressHint').textContent = '下载完成，正在启动安装程序…';
+      });
     }
   }
 
@@ -3269,6 +3464,7 @@
         if (!$('#memoModal').classList.contains('hidden')) closeMemoModal();
         if (!$('#memoExportModal').classList.contains('hidden')) closeMemoExportModal();
         if (!$('#settingsModal').classList.contains('hidden')) closeSettings();
+        if (!$('#updateModal').classList.contains('hidden')) closeUpdateModal();
         if (!$('#tableModal').classList.contains('hidden')) $('#tableModal').classList.add('hidden');
         if (!$('#aiSettingsModal').classList.contains('hidden')) closeAiSettings();
         if (!$('#aiSaveModal').classList.contains('hidden')) $('#aiSaveModal').classList.add('hidden');
@@ -3284,6 +3480,7 @@
     bindPet();
     bindAssistantEvents();
     bindSyncEvents();
+    bindUpdateEvents();
   }
 
   function shiftMonth(delta) {

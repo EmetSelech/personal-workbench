@@ -1,6 +1,6 @@
 {
   "name": "personal-workbench",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "个人工作台：日历、待办、提醒、文档与 AI 助理",
   "main": "main.js",
   "author": "molin",
@@ -12,6 +12,8 @@
     "dist:win": "electron-builder --win --publish never",
     "dist:mac": "electron-builder --mac --publish never",
     "test:sync": "node --test sync-core.test.js",
+    "test:update": "node --test update-core.test.js",
+    "test": "node --test sync-core.test.js update-core.test.js",
     "postinstall": "node scripts/ensure-electron.js"
   },
   "devDependencies": {
@@ -28,6 +30,7 @@
       "main.js",
       "preload.js",
       "sync-core.js",
+      "update-core.js",
       "renderer/**/*",
       "node_modules/xlsx/**/*",
       "node_modules/adler-32/**/*",
@@ -49,7 +52,8 @@
       "oneClick": false,
       "perMachine": false,
       "allowElevation": true,
-      "allowToChangeInstallationDirectory": true,
+      "allowToChangeInstallationDirectory": false,
+      "runAfterFinish": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "个人工作台",

@@ -2218,3 +2218,74 @@ body.ai-panel-open .toast { right: auto; left: 26px; }
   flex: 1 1 auto;
   min-width: 92px;
 }
+
+/* ===== 版本更新 ===== */
+.update-btn {
+  position: relative;
+  color: var(--accent);
+}
+
+.update-btn.hidden {
+  display: none;
+}
+
+.update-dot {
+  position: absolute;
+  top: 6px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 2px #fff;
+  animation: update-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes update-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.update-version {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-notes {
+  margin: 12px 0 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  background: #f6f8fd;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.update-notes:empty {
+  display: none;
+}
+
+.update-progress {
+  margin: 10px 0 4px;
+  height: 6px;
+  border-radius: 999px;
+  background: #e8edf9;
+  overflow: hidden;
+}
+
+.update-progress.hidden {
+  display: none;
+}
+
+.update-progress i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  border-radius: inherit;
+  transition: width 0.2s ease;
+}

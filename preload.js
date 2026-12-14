@@ -11,6 +11,18 @@ contextBridge.exposeInMainWorld('workbench', {
   exportMemosExcel: (payload) => ipcRenderer.invoke('memos:exportExcel', payload),
   getStartup: () => ipcRenderer.invoke('app:getStartup'),
   setStartup: (enabled) => ipcRenderer.invoke('app:setStartup', enabled),
+  getUpdateConfig: () => ipcRenderer.invoke('update:getConfig'),
+  saveUpdateConfig: (patch) => ipcRenderer.invoke('update:saveConfig', patch),
+  checkUpdate: (manual) => ipcRenderer.invoke('update:check', manual),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  skipUpdate: () => ipcRenderer.invoke('update:skip'),
+  openReleasePage: () => ipcRenderer.invoke('update:openPage'),
+  onUpdateAvailable: (cb) => {
+    ipcRenderer.on('update:available', (_event, payload) => cb(payload));
+  },
+  onUpdateProgress: (cb) => {
+    ipcRenderer.on('update:progress', (_event, payload) => cb(payload));
+  },
   getSyncConfig: () => ipcRenderer.invoke('sync:getConfig'),
   saveSyncConfig: (patch) => ipcRenderer.invoke('sync:saveConfig', patch),
   testSync: (config) => ipcRenderer.invoke('sync:test', config),
