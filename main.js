@@ -10,7 +10,8 @@ const {
   parseRelease,
   pickAsset,
   defaultUpdateConfig,
-  normalizeUpdateConfig
+  normalizeUpdateConfig,
+  buildDownloadUrls
 } = require('./update-core');
 const { extractFile } = require('./file-extract');
 
@@ -1865,6 +1866,8 @@ async function runSync(reason = 'auto') {
 }
 
 /* ---------------- 版本更新 ---------------- */
+// GitHub 直连失败时自动尝试的公共下载加速节点（仅公开仓库有效）
+const BUILTIN_DOWNLOAD_PROXIES = ['https://ghproxy.net/', 'https://gh-proxy.com/'];
 const updateConfigFile = () => path.join(app.getPath('userData'), 'update-config.json');
 let updateConfig = defaultUpdateConfig();
 let latestRelease = null;
@@ -1969,14 +1972,75 @@ async function downloadAndInstallUpdate() {
   const file = path.join(dir, asset.name);
 
   try {
-    sendToRenderer('update:progress', { percent: 0, received: 0, total: asset.size });
-    const headers = updateHeaders();
-    // 私有仓库的资产必须走 API 地址并声明二进制
-    const useApi = !!updateConfig.token && asset.apiUrl;
-    if (useApi) headers.Accept = 'application/octet-stream';
-    const res = await fetch(useApi ? asset.apiUrl : asset.url, { headers, redirect: 'follow' });
-    if (!res.ok) throw new Error(`下载失败（HTTP ${res.status}）`);
+    const useApi = !!updateConfig.token && !!asset.apiUrl;
+    const candidates = buildDownloadUrls(asset, updateConfig.downloadProxy, useApi);
+    // 直连失败时自动尝试内置公共加速节点（仅公开仓库可用）
+    if (!useApi && asset.url) {
+      for (const proxy of BUILTIN_DOWNLOAD_PROXIES) {
+        const url = `${proxy}${asset.url}`;
+        if (!candidates.some((item) => item.url === url)) {
+          candidates.push({ url, mode: 'proxy', proxy, builtin: true });
+        }
+      }
+    }
+    for (const candidate of candidates) {
+      candidate.label =
+        candidate.mode === 'api'
+          ? '接口直连'
+          : candidate.mode === 'direct'
+            ? 'GitHub 直连'
+            : candidate.builtin
+              ? '内置加速节点'
+              : '加速节点';
+    }
+    let lastError = '';
+    let downloaded = null;
+    for (let i = 0; i < candidates.length; i += 1) {
+      const candidate = candidates[i];
+      sendToRenderer('update:progress', {
+        percent: 0, received: 0, total: asset.size,
+        via: candidate.label, attempt: i + 1, totalAttempts: candidates.length, stage: 'start'
+      });
+      try {
+        downloaded = await fetchAssetBuffer(candidate, asset);
+        break;
+      } catch (err) {
+        lastError = err.name === 'AbortError' ? '连接超时' : String(err.message || err);
+        sendToRenderer('update:progress', {
+          percent: 0, received: 0, total: asset.size,
+          via: candidate.label, attempt: i + 1, totalAttempts: candidates.length,
+          stage: 'retry', error: lastError
+        });
+      }
+    }
+    if (!downloaded) {
+      throw new Error(
+        `${lastError || '下载失败'}。可在「设置 → 版本更新」填写下载加速前缀（如 https://ghproxy.net/），或用浏览器打开 Release 页面手动下载`
+      );
+    }
+    fs.writeFileSync(file, downloaded.buffer);
+    sendToRenderer('update:progress', { percent: 100, received: downloaded.buffer.length, total: downloaded.buffer.length, via: downloaded.via });
+    return launchInstaller(file);
+  } catch (err) {
+    return { ok: false, error: String(err.message || err) };
+  }
+}
 
+// 带超时与进度地下载安装包；直连卡住时抛出，由调用方切换到加速前缀
+async function fetchAssetBuffer(candidate, asset) {
+  const headers = updateHeaders();
+  if (candidate.mode === 'api') headers.Accept = 'application/octet-stream';
+  const controller = new AbortController();
+  let timer = setTimeout(() => controller.abort(), 20000);
+  const touch = (ms) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), ms);
+  };
+  const via = candidate.label || '下载通道';
+  try {
+    const res = await fetch(candidate.url, { headers, redirect: 'follow', signal: controller.signal });
+    if (!res.ok) throw new Error(`下载失败（HTTP ${res.status}）`);
+    touch(60000);
     const total = Number(res.headers.get('content-length')) || asset.size || 0;
     const reader = res.body.getReader();
     const chunks = [];
@@ -1986,37 +2050,41 @@ async function downloadAndInstallUpdate() {
       if (done) break;
       chunks.push(Buffer.from(value));
       received += value.length;
+      touch(60000);
       sendToRenderer('update:progress', {
         percent: total ? Math.min(100, Math.round((received / total) * 100)) : 0,
         received,
-        total
+        total,
+        via
       });
     }
-    fs.writeFileSync(file, Buffer.concat(chunks));
-    sendToRenderer('update:progress', { percent: 100, received, total });
-
-    if (process.platform === 'win32') {
-      // 启动安装程序后退出，安装包会覆盖原程序
-      const child = spawn(file, [], { detached: true, stdio: 'ignore' });
-      child.unref();
-      setTimeout(() => app.quit(), 800);
-      return { ok: true, launched: true, file, version: latestRelease.version };
-    }
-    if (process.platform === 'darwin') {
-      await shell.openPath(file);
-      return {
-        ok: true,
-        launched: true,
-        file,
-        version: latestRelease.version,
-        hint: '已打开 dmg，请把「个人工作台」拖到「应用程序」完成覆盖安装'
-      };
-    }
-    shell.showItemInFolder(file);
-    return { ok: true, file, version: latestRelease.version, hint: '请在文件管理器中运行该安装包' };
-  } catch (err) {
-    return { ok: false, error: String(err.message || err) };
+    if (!received) throw new Error('下载内容为空');
+    return { buffer: Buffer.concat(chunks), via };
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+function launchInstaller(file) {
+  if (process.platform === 'win32') {
+    // 启动安装程序后退出，安装包会覆盖原程序
+    const child = spawn(file, [], { detached: true, stdio: 'ignore' });
+    child.unref();
+    setTimeout(() => app.quit(), 800);
+    return { ok: true, launched: true, file, version: latestRelease.version };
+  }
+  if (process.platform === 'darwin') {
+    shell.openPath(file);
+    return {
+      ok: true,
+      launched: true,
+      file,
+      version: latestRelease.version,
+      hint: '已打开 dmg，请把「个人工作台」拖到「应用程序」完成覆盖安装'
+    };
+  }
+  shell.showItemInFolder(file);
+  return { ok: true, file, version: latestRelease.version, hint: '请在文件管理器中运行该安装包' };
 }
 
 function startUpdateTimer() {

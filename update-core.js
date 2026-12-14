@@ -80,6 +80,7 @@ function defaultUpdateConfig() {
     autoCheck: true,
     sourceUrl: 'https://api.github.com/repos/EmetSelech/personal-workbench/releases/latest',
     token: '',
+    downloadProxy: '',
     skippedVersion: '',
     lastCheckAt: '',
     latestVersion: ''
@@ -94,10 +95,44 @@ function normalizeUpdateConfig(raw) {
     autoCheck: src.autoCheck !== false,
     sourceUrl: typeof src.sourceUrl === 'string' && src.sourceUrl.trim() ? src.sourceUrl.trim() : base.sourceUrl,
     token: typeof src.token === 'string' ? src.token.trim() : '',
+    downloadProxy: typeof src.downloadProxy === 'string' ? src.downloadProxy.trim() : '',
     skippedVersion: typeof src.skippedVersion === 'string' ? src.skippedVersion.replace(/^v/i, '').trim() : '',
     lastCheckAt: typeof src.lastCheckAt === 'string' ? src.lastCheckAt : '',
     latestVersion: typeof src.latestVersion === 'string' ? src.latestVersion : ''
   };
+}
+
+// 把用户填写的加速前缀整理成规范 URL 列表（支持逗号/换行分隔多个）
+function normalizeDownloadProxies(raw) {
+  const parts = String(raw || '')
+    .split(/[\s,;，；]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const out = [];
+  for (const part of parts) {
+    let url = part;
+    if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+    if (!url.endsWith('/')) url += '/';
+    if (!out.includes(url)) out.push(url);
+  }
+  return out;
+}
+
+/**
+ * 生成下载候选地址：直连优先，其次逐个加速前缀。
+ * 私有仓库的资产必须走 API 地址，放在最前。
+ */
+function buildDownloadUrls(asset, proxyText, useApi) {
+  if (!asset) return [];
+  const candidates = [];
+  if (useApi && asset.apiUrl) candidates.push({ url: asset.apiUrl, mode: 'api' });
+  if (asset.url) {
+    candidates.push({ url: asset.url, mode: 'direct' });
+    for (const proxy of normalizeDownloadProxies(proxyText)) {
+      candidates.push({ url: `${proxy}${asset.url}`, mode: 'proxy', proxy });
+    }
+  }
+  return candidates;
 }
 
 module.exports = {
@@ -107,5 +142,7 @@ module.exports = {
   parseRelease,
   pickAsset,
   defaultUpdateConfig,
-  normalizeUpdateConfig
+  normalizeUpdateConfig,
+  normalizeDownloadProxies,
+  buildDownloadUrls
 };

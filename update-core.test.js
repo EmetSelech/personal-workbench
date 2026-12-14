@@ -6,7 +6,9 @@ const {
   isNewer,
   parseRelease,
   pickAsset,
-  normalizeUpdateConfig
+  normalizeUpdateConfig,
+  normalizeDownloadProxies,
+  buildDownloadUrls
 } = require('./update-core');
 
 test('版本号解析支持 v 前缀', () => {
@@ -72,5 +74,25 @@ test('更新配置归一化与默认值', () => {
   assert.strictEqual(cfg.enabled, false);
   assert.strictEqual(cfg.token, 'abc');
   assert.strictEqual(cfg.skippedVersion, '1.6.0');
+  assert.strictEqual(cfg.downloadProxy, '');
   assert.match(cfg.sourceUrl, /^https:\/\/api\.github\.com/);
+});
+
+test('加速前缀补全协议与斜杠并去重', () => {
+  const list = normalizeDownloadProxies('ghproxy.net, https://gh-proxy.com/ ; ghproxy.net');
+  assert.deepStrictEqual(list, ['https://ghproxy.net/', 'https://gh-proxy.com/']);
+  assert.deepStrictEqual(normalizeDownloadProxies(''), []);
+});
+
+test('下载候选地址：直连在前，加速依次回退', () => {
+  const asset = { name: 'a.exe', url: 'https://github.com/x/a.exe', apiUrl: 'https://api.github.com/a', size: 1 };
+  const plain = buildDownloadUrls(asset, 'ghproxy.net', false);
+  assert.strictEqual(plain[0].mode, 'direct');
+  assert.strictEqual(plain[1].url, 'https://ghproxy.net/https://github.com/x/a.exe');
+  assert.strictEqual(plain[1].mode, 'proxy');
+
+  const withToken = buildDownloadUrls(asset, '', true);
+  assert.strictEqual(withToken[0].mode, 'api');
+  assert.strictEqual(withToken[0].url, 'https://api.github.com/a');
+  assert.strictEqual(withToken[1].mode, 'direct');
 });

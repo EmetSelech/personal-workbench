@@ -52,7 +52,7 @@
       return { ok: true };
     },
     async info() {
-      return { version: '1.8.0', dataFile: 'localStorage' };
+      return { version: '1.8.1', dataFile: 'localStorage' };
     },
     async importImage() {
       return new Promise((resolve) => {
@@ -2892,6 +2892,7 @@
       $('#updateAuto').checked = cfg.autoCheck !== false;
       $('#updateSource').value = cfg.sourceUrl || '';
       $('#updateToken').value = cfg.token || '';
+      $('#updateProxy').value = cfg.downloadProxy || '';
       setUpdateStatus(
         cfg.lastCheckAt
           ? `上次检查：${formatSyncTime(cfg.lastCheckAt)}${cfg.latestVersion ? ` · 最新 v${cfg.latestVersion}` : ''}`
@@ -2908,7 +2909,8 @@
       enabled: true,
       autoCheck: $('#updateAuto').checked,
       sourceUrl: $('#updateSource').value.trim(),
-      token: $('#updateToken').value.trim()
+      token: $('#updateToken').value.trim(),
+      downloadProxy: $('#updateProxy').value.trim()
     };
     try {
       const res = await api.saveUpdateConfig(payload);
@@ -3035,6 +3037,15 @@
     $('#updateInstallBtn').addEventListener('click', installUpdate);
     $('#updateSkipBtn').addEventListener('click', skipThisVersion);
     $('#updateLaterBtn').addEventListener('click', closeUpdateModal);
+    $('#updateBrowserBtn').addEventListener('click', async () => {
+      if (typeof api.openReleasePage !== 'function') return;
+      try {
+        const res = await api.openReleasePage();
+        if (!res?.ok) showToast('打开失败', res?.error || '请稍后重试');
+      } catch (err) {
+        showToast('打开失败', String(err.message || err));
+      }
+    });
     $('#updateMask').addEventListener('click', closeUpdateModal);
 
     if (typeof api.onUpdateAvailable === 'function') {
@@ -3049,8 +3060,19 @@
       api.onUpdateProgress((p) => {
         if (!p) return;
         $('#updateProgress').classList.remove('hidden');
+        if (p.stage === 'retry') {
+          const next = p.attempt < p.totalAttempts ? '正在切换下载通道…' : '';
+          $('#updateProgressHint').textContent = `${p.via}失败：${p.error}${next ? `，${next}` : ''}`;
+          $('#updateProgressBar').style.width = '0%';
+          return;
+        }
+        if (p.stage === 'start') {
+          $('#updateProgressHint').textContent = `开始通过${p.via}下载…`;
+          return;
+        }
         $('#updateProgressBar').style.width = `${p.percent || 0}%`;
-        if (p.percent < 100) $('#updateProgressHint').textContent = `正在下载安装包… ${p.percent || 0}%`;
+        const viaText = p.via ? `（${p.via}）` : '';
+        if (p.percent < 100) $('#updateProgressHint').textContent = `正在下载安装包${viaText}… ${p.percent || 0}%`;
         else $('#updateProgressHint').textContent = '下载完成，正在启动安装程序…';
       });
     }
