@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('workbench', {
     ipcRenderer.on('sync:data', (_event, payload) => cb(payload));
   },
   assistantChat: (payload) => ipcRenderer.invoke('assistant:chat', payload),
+  pickAiFiles: () => ipcRenderer.invoke('file:pickForAi'),
   assistantAbort: (requestId) => ipcRenderer.invoke('assistant:abort', requestId),
   assistantTest: (config) => ipcRenderer.invoke('assistant:test', config),
   onAssistantEvent: (cb) => {

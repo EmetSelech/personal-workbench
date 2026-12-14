@@ -52,7 +52,7 @@
       return { ok: true };
     },
     async info() {
-      return { version: '1.7.0', dataFile: 'localStorage' };
+      return { version: '1.8.0', dataFile: 'localStorage' };
     },
     async importImage() {
       return new Promise((resolve) => {
@@ -1682,6 +1682,7 @@
     requestId: null,
     streamEl: null,
     streamText: '',
+    attachments: [],
     touchedTodoIds: new Set(),
     touchedDocIds: new Set()
   };
@@ -1730,10 +1731,23 @@
       .join('');
   }
 
+  function aiFileChips(files) {
+    if (!Array.isArray(files) || !files.length) return '';
+    return `<div class="ai-msg-files">${files
+      .map(
+        (f) =>
+          `<span class="ai-msg-file" title="${escapeHtml(f.name)}">📎 ${escapeHtml(f.name)}<em>${Math.round(
+            (f.chars || 0) / 1000
+          )}k 字</em></span>`
+      )
+      .join('')}</div>`;
+  }
+
   function aiMessageHtml(m) {
     if (m.role === 'user') {
       return `<div class="ai-msg user" data-mid="${m.id}">
         <div class="ai-bubble">${escapeHtml(m.content).replace(/\n/g, '<br>')}</div>
+        ${aiFileChips(m.attachments)}
       </div>`;
     }
     const tools = (m.tools || [])
@@ -1772,6 +1786,7 @@
           <li>检索、创建、改写文档内容</li>
           <li>记住长期偏好，跨对话保留</li>
           <li>把对话内容导入指定文档</li>
+          <li>导入 Excel / Word / PDF，自动填入日历或归档到分类</li>
         </ul>
       </div>`;
     } else {
@@ -1930,11 +1945,66 @@
     persist();
   }
 
+  function renderAiAttachments() {
+    const strip = $('#aiAttachStrip');
+    if (!strip) return;
+    const list = aiState.attachments;
+    if (!list.length) {
+      strip.classList.add('hidden');
+      strip.innerHTML = '';
+      return;
+    }
+    strip.classList.remove('hidden');
+    strip.innerHTML = list
+      .map(
+        (f, i) => `<span class="ai-file-chip" title="${escapeHtml(f.name)}">
+          <span class="ai-file-name">${escapeHtml(f.name)}</span>
+          <em>${Math.max(1, Math.round((f.chars || 0) / 1000))}k 字</em>
+          <button type="button" data-attach-del="${i}" aria-label="移除">×</button>
+        </span>`
+      )
+      .join('');
+  }
+
+  async function pickAiFiles() {
+    if (typeof api.pickAiFiles !== 'function') {
+      showToast('当前版本不支持导入文件');
+      return;
+    }
+    const btn = $('#aiAttach');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api.pickAiFiles();
+      if (!res?.ok) {
+        showToast('导入失败', res?.error || '');
+        return;
+      }
+      for (const f of res.files || []) {
+        if (aiState.attachments.some((a) => a.name === f.name && a.chars === f.chars)) continue;
+        aiState.attachments.push(f);
+      }
+      renderAiAttachments();
+      if ((res.errors || []).length) {
+        const detail = res.errors.map((e) => `${e.name}：${e.error}`).join('；');
+        showToast(`${res.errors.length} 个文件未能导入`, detail.slice(0, 300));
+      } else if ((res.files || []).length) {
+        showToast(`已导入 ${res.files.length} 个文件`, '说明要放到哪里，例如“填进日历”“存进文档”');
+        $('#aiInput')?.focus();
+      }
+    } catch (err) {
+      showToast('导入失败', String(err.message || err));
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   async function sendAiMessage(textOverride) {
     if (aiState.busy) return;
     const input = $('#aiInput');
-    const text = String(textOverride !== undefined ? textOverride : input.value).trim();
-    if (!text) return;
+    let text = String(textOverride !== undefined ? textOverride : input.value).trim();
+    const attachments = aiState.attachments.slice();
+    if (!text && !attachments.length) return;
+    if (!text) text = '帮我整理导入的文件。';
 
     const provider = data.assistant.provider;
     if (!provider.baseUrl || !provider.model) {
@@ -1950,7 +2020,14 @@
     }
     if (!sess) return;
 
-    sess.messages.push({ id: uid(), role: 'user', content: text, createdAt: new Date().toISOString(), tools: [] });
+    sess.messages.push({
+      id: uid(),
+      role: 'user',
+      content: text,
+      attachments: attachments.map((f) => ({ name: f.name, chars: f.chars, size: f.size })),
+      createdAt: new Date().toISOString(),
+      tools: []
+    });
     if (!sess.title || sess.title === '新对话') {
       sess.title = text.replace(/\s+/g, ' ').slice(0, 20) || '新对话';
     }
@@ -1977,6 +2054,24 @@
       .filter((m) => m.role === 'user' || m.role === 'assistant')
       .slice(-30)
       .map((m) => ({ role: m.role, content: m.content }));
+
+    // 附件正文只注入本次请求，不写入会话存储；总量控制在 9 万字以内
+    if (attachments.length) {
+      const budget = 90000;
+      let remaining = budget;
+      const blocks = [];
+      for (const f of attachments) {
+        if (remaining <= 0) break;
+        const slice = String(f.text || '').slice(0, remaining);
+        remaining -= slice.length;
+        const cut = slice.length < String(f.text || '').length ? '\n（附件过长，已截断）' : '';
+        blocks.push(`【附件：${f.name}】\n${slice}${f.warning ? `\n（${f.warning}）` : ''}${cut}`);
+      }
+      const last = messages[messages.length - 1];
+      if (last && last.role === 'user') last.content = `${last.content}\n\n${blocks.join('\n\n')}`;
+      aiState.attachments = [];
+      renderAiAttachments();
+    }
 
     try {
       const res = await api.assistantChat({ requestId: aiState.requestId, messages });
@@ -2282,12 +2377,26 @@
     });
 
     $('#aiQuick').addEventListener('click', (e) => {
+      const imp = e.target.closest('[data-import]');
+      if (imp) {
+        setAiPanel(true);
+        pickAiFiles();
+        return;
+      }
       const chip = e.target.closest('[data-prompt]');
       if (!chip) return;
       setAiPanel(true);
       $('#aiInput').value = chip.dataset.prompt;
       autoGrowInput();
       $('#aiInput').focus();
+    });
+
+    $('#aiAttach').addEventListener('click', pickAiFiles);
+    $('#aiAttachStrip').addEventListener('click', (e) => {
+      const del = e.target.closest('[data-attach-del]');
+      if (!del) return;
+      aiState.attachments.splice(Number(del.dataset.attachDel), 1);
+      renderAiAttachments();
     });
 
     $('#aiMsgs').addEventListener('click', (e) => {

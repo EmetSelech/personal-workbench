@@ -398,12 +398,15 @@
 
     <div class="ai-quick" id="aiQuick">
       <button type="button" data-prompt="帮我梳理今天要做的事，并直接生成待办">生成今日待办</button>
+      <button type="button" data-import="1">导入文件整理</button>
       <button type="button" data-prompt="我想写一篇文章，先一起讨论一下写作思路：">讨论写作思路</button>
       <button type="button" data-prompt="阅读我最近的文档，帮我总结要点">总结文档要点</button>
     </div>
 
+    <div class="ai-attach-strip hidden" id="aiAttachStrip"></div>
     <form class="ai-composer" id="aiForm">
-      <textarea id="aiInput" rows="1" placeholder="和小桌聊聊… Enter 发送，Shift+Enter 换行"></textarea>
+      <button type="button" class="ai-attach-btn" id="aiAttach" title="导入文件（Excel / Word / PDF / 文本等）" aria-label="导入文件">📎</button>
+      <textarea id="aiInput" rows="1" placeholder="和小桌聊聊… 可先导入文件再说明要导入到哪"></textarea>
       <button type="submit" class="btn btn-primary" id="aiSend">发送</button>
     </form>
     <div class="ai-foot">Enter 发送 · Shift+Enter 换行</div>

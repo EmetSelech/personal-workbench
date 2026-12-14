@@ -1936,6 +1936,96 @@ body.ai-panel-open .toast { right: auto; left: 26px; }
   flex: 0 0 auto;
 }
 
+/* ---------- AI 文件导入 ---------- */
+.ai-attach-btn {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f8faff;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  color: var(--text-2);
+  transition: border-color 0.15s, background 0.15s;
+}
+.ai-attach-btn:hover { border-color: var(--accent); background: #fff; }
+.ai-attach-btn:disabled { opacity: 0.5; cursor: default; }
+
+.ai-attach-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 14px 6px;
+  flex: 0 0 auto;
+}
+.ai-attach-strip.hidden { display: none; }
+
+.ai-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 6px 3px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid #d8e0ff;
+  font-size: 11px;
+  color: var(--accent);
+}
+.ai-file-chip .ai-file-name {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-file-chip em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--text-3);
+}
+.ai-file-chip button {
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 0;
+}
+.ai-file-chip button:hover { background: #fff; color: var(--danger); }
+
+.ai-msg-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  justify-content: flex-end;
+  margin-top: 5px;
+}
+.ai-msg-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eef2fc;
+  font-size: 10.5px;
+  color: var(--text-2);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-msg-file em {
+  font-style: normal;
+  color: var(--text-3);
+  flex: 0 0 auto;
+}
+
 /* ---------- AI 设置与存储弹窗 ---------- */
 .ai-settings-card { width: 560px; max-height: 88vh; overflow-y: auto; }
 .ai-settings-card::-webkit-scrollbar { width: 6px; }

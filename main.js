@@ -12,6 +12,7 @@ const {
   defaultUpdateConfig,
   normalizeUpdateConfig
 } = require('./update-core');
+const { extractFile } = require('./file-extract');
 
 let win = null;
 let data = null;
@@ -697,6 +698,62 @@ const TOOL_DEFS = [
   {
     type: 'function',
     function: {
+      name: 'create_todos_batch',
+      description: '批量创建待办，用于把表格、清单、日程等一次性导入日历。一次调用可创建多条。',
+      parameters: {
+        type: 'object',
+        properties: {
+          items: {
+            type: 'array',
+            description: '待办条目列表，尽量一次提交全部',
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', description: '待办标题' },
+                date: { type: 'string', description: '日期 YYYY-MM-DD，缺年份时按当前年份推断' },
+                time: { type: 'string', description: '时间 HH:MM，可选' },
+                priority: { type: 'string', enum: ['high', 'medium', 'low'], description: '优先级' },
+                note: { type: 'string', description: '备注，可选' },
+                deadline: { type: 'string', description: '截止日期 YYYY-MM-DD，可选' },
+                color: { type: 'string', description: '颜色，可选' }
+              },
+              required: ['title']
+            }
+          }
+        },
+        required: ['items']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_documents_batch',
+      description: '批量新建文档，用于把导入的 Word/PDF/文本等一次性整理成多篇文档。',
+      parameters: {
+        type: 'object',
+        properties: {
+          items: {
+            type: 'array',
+            description: '文档列表',
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', description: '文档标题' },
+                content: { type: 'string', description: 'Markdown 正文' },
+                category: { type: 'string', description: '分类名称，不存在会自动创建' }
+              },
+              required: ['title']
+            }
+          }
+        },
+        required: ['items']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'remember_fact',
       description: '把用户的长期偏好、背景或重要信息写入长期记忆，跨对话保留。',
       parameters: {
@@ -797,6 +854,66 @@ function runTool(name, rawArgs) {
           { todo: compactTodo(todo) },
           { todoId: todo.id }
         );
+      }
+      case 'create_todos_batch': {
+        const items = Array.isArray(args.items) ? args.items.slice(0, 300) : [];
+        if (!items.length) return toolFail(name, '没有可创建的条目');
+        const created = [];
+        for (const raw of items) {
+          if (!raw || typeof raw !== 'object') continue;
+          const title = str(raw.title, 200);
+          if (!title) continue;
+          const time = normTime(raw.time);
+          const todo = {
+            id: uidMain(),
+            title,
+            note: str(raw.note, 1000),
+            date: normDate(raw.date),
+            time,
+            deadline: normDeadline(raw.deadline),
+            periodStart: '',
+            periodEnd: '',
+            color: TODO_COLORS.includes(raw.color) ? raw.color : '',
+            reminder: !!time,
+            priority: normPriority(raw.priority),
+            done: false,
+            doneAt: null,
+            createdAt: new Date().toISOString()
+          };
+          data.todos.push(todo);
+          created.push(compactTodo(todo));
+        }
+        if (!created.length) return toolFail(name, '所有条目都缺少标题');
+        saveData(data);
+        return toolOk(name, `已批量创建 ${created.length} 条待办`, {
+          count: created.length,
+          todos: created.slice(0, 50)
+        });
+      }
+      case 'create_documents_batch': {
+        const items = Array.isArray(args.items) ? args.items.slice(0, 50) : [];
+        if (!items.length) return toolFail(name, '没有可创建的文档');
+        const created = [];
+        for (const raw of items) {
+          if (!raw || typeof raw !== 'object') continue;
+          const title = str(raw.title, 200) || '未命名文档';
+          const content = typeof raw.content === 'string' ? raw.content.slice(0, 200000) : '';
+          let categoryId = null;
+          if (raw.category) {
+            let cat = findCategory(raw.category);
+            if (!cat) {
+              cat = { id: uidMain(), name: str(raw.category, 30) };
+              data.docCategories.push(cat);
+            }
+            categoryId = cat.id;
+          }
+          const now = new Date().toISOString();
+          data.docs.push({ id: uidMain(), title, content, categoryId, createdAt: now, updatedAt: now });
+          created.push({ title, category: categoryNameOf(categoryId) });
+        }
+        if (!created.length) return toolFail(name, '没有有效的文档内容');
+        saveData(data);
+        return toolOk(name, `已批量创建 ${created.length} 篇文档`, { count: created.length, docs: created });
       }
       case 'update_todo': {
         const todo = findTodo(args.query);
@@ -1001,6 +1118,10 @@ function buildSystemPrompt() {
     '5. 用户说“记住……”或透露长期偏好、背景信息时，调用 remember_fact。',
     '6. 工具执行后，用一两句话说明结果；需要展开分析时再展开。不要编造不存在的数据。',
     '7. 用户要求把对话内容存入/导入某篇文档时，调用 append_to_document；要求新建文档时调用 create_document。',
+    '8. 用户消息里出现「【附件：文件名】」区块时，那是用户导入的文件正文，请直接阅读并按要求处理，不要复述文件原文。',
+    '9. 附件要导入日历或待办时，用 create_todos_batch 一次性批量创建：识别标题、日期、时间、备注；缺少年份按当前年份补齐，缺少时间则不填时间；条目很多时只提炼结构化结果。',
+    '10. 附件要导入文档时，用 create_documents_batch 或 create_document，按用户要求的分类归档（分类不存在可自动创建），保留原文要点与 Markdown 结构。',
+    '11. 只有用户要求总结、分析、答疑时，才不要写入数据；用户说“导入/填入/归档/同步到日历”时一定要调用工具真正写入。',
     '',
     `当前时间：${today}（周${weekday}）${pad2(now.getHours())}:${pad2(now.getMinutes())}`,
     `待办概况：共 ${data.todos.length} 条，未完成 ${pending.length} 条。今天待办：\n${todayPending || '-（今天暂无待办）'}`,
@@ -1019,9 +1140,13 @@ function sanitizeChatMessages(list) {
   for (let i = arr.length - 1; i >= 0; i--) {
     const m = arr[i];
     if (!m || (m.role !== 'user' && m.role !== 'assistant') || typeof m.content !== 'string') continue;
-    const content = m.content.slice(0, 16000);
+    // 最新一条可能带附件正文，放宽上限；历史消息保持精简以控制上下文
+    const isNewest = out.length === 0;
+    const limit = isNewest ? 100000 : 16000;
+    let content = m.content.slice(0, limit);
+    if (m.content.length > limit) content += '\n\n（内容过长，后续部分已省略）';
     if (!content.trim()) continue;
-    if (out.length && total + content.length > 48000) break;
+    if (out.length && total + content.length > 120000) break;
     out.unshift({ role: m.role, content });
     total += content.length;
     if (out.length >= 30) break;
@@ -2200,6 +2325,35 @@ if (!gotLock) {
         return { ok: true };
       }
       return { ok: false };
+    });
+
+    ipcMain.handle('file:pickForAi', async () => {
+      const result = await dialog.showOpenDialog(win, {
+        title: '导入文件给 AI 整理',
+        buttonLabel: '导入',
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+          {
+            name: '常用文档',
+            extensions: [
+              'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'log',
+              'xlsx', 'xls', 'xlsm', 'docx', 'pptx', 'pdf', 'rtf', 'html', 'htm'
+            ]
+          },
+          { name: '所有文件', extensions: ['*'] }
+        ]
+      });
+      if (result.canceled || !result.filePaths.length) return { ok: true, files: [], errors: [] };
+      const files = [];
+      const errors = [];
+      for (const filePath of result.filePaths.slice(0, 20)) {
+        try {
+          files.push(extractFile(filePath));
+        } catch (err) {
+          errors.push({ name: path.basename(filePath), error: String(err.message || err) });
+        }
+      }
+      return { ok: true, files, errors };
     });
 
     ipcMain.handle('assistant:test', async (_event, config) => {
