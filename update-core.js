@@ -81,6 +81,9 @@ function defaultUpdateConfig() {
     sourceUrl: 'https://api.github.com/repos/EmetSelech/personal-workbench/releases/latest',
     token: '',
     downloadProxy: '',
+    mirrorUrl: '',
+    mirrorToken: '',
+    mirrorEnabled: true,
     skippedVersion: '',
     lastCheckAt: '',
     latestVersion: ''
@@ -96,6 +99,9 @@ function normalizeUpdateConfig(raw) {
     sourceUrl: typeof src.sourceUrl === 'string' && src.sourceUrl.trim() ? src.sourceUrl.trim() : base.sourceUrl,
     token: typeof src.token === 'string' ? src.token.trim() : '',
     downloadProxy: typeof src.downloadProxy === 'string' ? src.downloadProxy.trim() : '',
+    mirrorUrl: typeof src.mirrorUrl === 'string' ? src.mirrorUrl.trim() : '',
+    mirrorToken: typeof src.mirrorToken === 'string' ? src.mirrorToken.trim() : '',
+    mirrorEnabled: src.mirrorEnabled !== false,
     skippedVersion: typeof src.skippedVersion === 'string' ? src.skippedVersion.replace(/^v/i, '').trim() : '',
     lastCheckAt: typeof src.lastCheckAt === 'string' ? src.lastCheckAt : '',
     latestVersion: typeof src.latestVersion === 'string' ? src.latestVersion : ''

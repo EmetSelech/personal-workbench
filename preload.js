@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('workbench', {
   saveUpdateConfig: (patch) => ipcRenderer.invoke('update:saveConfig', patch),
   checkUpdate: (manual) => ipcRenderer.invoke('update:check', manual),
   installUpdate: () => ipcRenderer.invoke('update:install'),
+  mirrorUpdate: () => ipcRenderer.invoke('update:mirror'),
   skipUpdate: () => ipcRenderer.invoke('update:skip'),
   openReleasePage: () => ipcRenderer.invoke('update:openPage'),
   onUpdateAvailable: (cb) => {

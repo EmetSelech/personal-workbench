@@ -7,6 +7,7 @@ const XLSX = require('xlsx');
 const { mergeSync, stampSyncMeta, toSyncPayload, normalizeSyncMeta } = require('./sync-core');
 const {
   isNewer,
+  compareVersions,
   parseRelease,
   pickAsset,
   defaultUpdateConfig,
@@ -1937,6 +1938,97 @@ function updateSummary(release, ignoreSkip = false) {
   };
 }
 
+// 自建镜像地址：优先使用单独配置，未填则复用云端同步服务器
+function mirrorTarget() {
+  const base = String(updateConfig.mirrorUrl || (syncConfig.enabled ? syncConfig.serverUrl : '') || '')
+    .trim()
+    .replace(/\/+$/, '');
+  const token = String(updateConfig.mirrorToken || (syncConfig.enabled ? syncConfig.token : '') || '').trim();
+  return { base, token };
+}
+
+async function fetchMirrorRelease() {
+  const { base, token } = mirrorTarget();
+  if (!base || !token) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(`${base}/api/updates`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      signal: controller.signal
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    const assets = Array.isArray(json.assets) ? json.assets.filter((a) => a && a.name && a.version) : [];
+    if (!assets.length) return null;
+    const latestVersion = assets
+      .map((a) => a.version)
+      .sort((a, b) => compareVersions(a, b))
+      .pop();
+    const picked = assets.filter((a) => a.version === latestVersion);
+    return {
+      version: latestVersion,
+      tag: `v${latestVersion}`,
+      notes: '来自自建镜像服务器',
+      publishedAt: '',
+      pageUrl: '',
+      prerelease: false,
+      assets: picked.map((a) => ({
+        name: String(a.name),
+        url: `${base}/api/updates/${encodeURIComponent(a.name)}`,
+        apiUrl: '',
+        size: Number(a.size) || 0
+      }))
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function mirrorLatestUpdate() {
+  const { base, token } = mirrorTarget();
+  if (!base || !token) {
+    return { ok: false, error: '请先在设置中填写镜像服务器地址与令牌（或启用云端同步）' };
+  }
+  if (!latestRelease) {
+    const checked = await checkForUpdates({ manual: true });
+    if (!checked.ok) return checked;
+  }
+  const asset = pickAsset(latestRelease, process.platform, process.arch);
+  if (!asset) return { ok: false, error: '当前版本没有适配本机的安装包' };
+
+  try {
+    const downloaded = await downloadAssetBuffer(asset);
+    sendToRenderer('update:progress', {
+      stage: 'upload', percent: 0, received: 0, total: downloaded.buffer.length, via: '自建镜像'
+    });
+    const res = await fetch(`${base}/api/updates/${encodeURIComponent(asset.name)}`, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/octet-stream'
+      },
+      body: downloaded.buffer
+    });
+    if (!res.ok) throw new Error(`上传失败（HTTP ${res.status}）`);
+    const json = await res.json().catch(() => ({}));
+    sendToRenderer('update:progress', {
+      stage: 'upload', percent: 100, received: downloaded.buffer.length, total: downloaded.buffer.length, via: '自建镜像'
+    });
+    return {
+      ok: true,
+      version: latestRelease.version,
+      name: asset.name,
+      size: downloaded.buffer.length,
+      sha256: (json.asset && json.asset.sha256) || ''
+    };
+  } catch (err) {
+    return { ok: false, error: String(err.message || err) };
+  }
+}
+
 async function checkForUpdates({ manual = false } = {}) {
   if (updateChecking) return updateChecking;
   if (!updateConfig.enabled && !manual) {
@@ -1951,6 +2043,15 @@ async function checkForUpdates({ manual = false } = {}) {
       persistUpdateConfig();
       return updateSummary(release, manual);
     } catch (err) {
+      // GitHub 不可达时退回自建镜像获取版本信息
+      const mirrored = await fetchMirrorRelease();
+      if (mirrored) {
+        latestRelease = mirrored;
+        updateConfig.lastCheckAt = new Date().toISOString();
+        updateConfig.latestVersion = mirrored.version;
+        persistUpdateConfig();
+        return updateSummary(mirrored, manual);
+      }
       return { ok: false, error: String(err.message || err), currentVersion: app.getVersion() };
     } finally {
       updateChecking = null;
@@ -1972,52 +2073,7 @@ async function downloadAndInstallUpdate() {
   const file = path.join(dir, asset.name);
 
   try {
-    const useApi = !!updateConfig.token && !!asset.apiUrl;
-    const candidates = buildDownloadUrls(asset, updateConfig.downloadProxy, useApi);
-    // 直连失败时自动尝试内置公共加速节点（仅公开仓库可用）
-    if (!useApi && asset.url) {
-      for (const proxy of BUILTIN_DOWNLOAD_PROXIES) {
-        const url = `${proxy}${asset.url}`;
-        if (!candidates.some((item) => item.url === url)) {
-          candidates.push({ url, mode: 'proxy', proxy, builtin: true });
-        }
-      }
-    }
-    for (const candidate of candidates) {
-      candidate.label =
-        candidate.mode === 'api'
-          ? '接口直连'
-          : candidate.mode === 'direct'
-            ? 'GitHub 直连'
-            : candidate.builtin
-              ? '内置加速节点'
-              : '加速节点';
-    }
-    let lastError = '';
-    let downloaded = null;
-    for (let i = 0; i < candidates.length; i += 1) {
-      const candidate = candidates[i];
-      sendToRenderer('update:progress', {
-        percent: 0, received: 0, total: asset.size,
-        via: candidate.label, attempt: i + 1, totalAttempts: candidates.length, stage: 'start'
-      });
-      try {
-        downloaded = await fetchAssetBuffer(candidate, asset);
-        break;
-      } catch (err) {
-        lastError = err.name === 'AbortError' ? '连接超时' : String(err.message || err);
-        sendToRenderer('update:progress', {
-          percent: 0, received: 0, total: asset.size,
-          via: candidate.label, attempt: i + 1, totalAttempts: candidates.length,
-          stage: 'retry', error: lastError
-        });
-      }
-    }
-    if (!downloaded) {
-      throw new Error(
-        `${lastError || '下载失败'}。可在「设置 → 版本更新」填写下载加速前缀（如 https://ghproxy.net/），或用浏览器打开 Release 页面手动下载`
-      );
-    }
+    const downloaded = await downloadAssetBuffer(asset);
     fs.writeFileSync(file, downloaded.buffer);
     sendToRenderer('update:progress', { percent: 100, received: downloaded.buffer.length, total: downloaded.buffer.length, via: downloaded.via });
     return launchInstaller(file);
@@ -2026,10 +2082,64 @@ async function downloadAndInstallUpdate() {
   }
 }
 
+// 依次尝试：自建镜像 → 接口/直连 → 内置加速节点
+async function downloadAssetBuffer(asset) {
+  const mirror = mirrorTarget();
+  const useApi = !!updateConfig.token && !!asset.apiUrl;
+  const candidates = buildDownloadUrls(asset, updateConfig.downloadProxy, useApi);
+  if (updateConfig.mirrorEnabled && mirror.base && mirror.token && asset.name && !useApi) {
+    candidates.unshift({
+      url: `${mirror.base}/api/updates/${encodeURIComponent(asset.name)}`,
+      mode: 'mirror',
+      authToken: mirror.token
+    });
+  }
+  if (!useApi && asset.url) {
+    for (const proxy of BUILTIN_DOWNLOAD_PROXIES) {
+      const url = `${proxy}${asset.url}`;
+      if (!candidates.some((item) => item.url === url)) candidates.push({ url, mode: 'proxy', proxy, builtin: true });
+    }
+  }
+  for (const candidate of candidates) {
+    candidate.label =
+      candidate.mode === 'mirror'
+        ? '自建镜像'
+        : candidate.mode === 'api'
+          ? '接口直连'
+          : candidate.mode === 'direct'
+            ? 'GitHub 直连'
+            : candidate.builtin
+              ? '内置加速节点'
+              : '加速节点';
+  }
+  let lastError = '';
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i];
+    sendToRenderer('update:progress', {
+      percent: 0, received: 0, total: asset.size,
+      via: candidate.label, attempt: i + 1, totalAttempts: candidates.length, stage: 'start'
+    });
+    try {
+      return await fetchAssetBuffer(candidate, asset);
+    } catch (err) {
+      lastError = err.name === 'AbortError' ? '连接超时' : String(err.message || err);
+      sendToRenderer('update:progress', {
+        percent: 0, received: 0, total: asset.size,
+        via: candidate.label, attempt: i + 1, totalAttempts: candidates.length,
+        stage: 'retry', error: lastError
+      });
+    }
+  }
+  throw new Error(
+    `${lastError || '下载失败'}。可在「设置 → 版本更新」填写下载加速前缀（如 https://ghproxy.net/），或配置自建镜像，或用浏览器打开 Release 页面手动下载`
+  );
+}
+
 // 带超时与进度地下载安装包；直连卡住时抛出，由调用方切换到加速前缀
 async function fetchAssetBuffer(candidate, asset) {
   const headers = updateHeaders();
   if (candidate.mode === 'api') headers.Accept = 'application/octet-stream';
+  if (candidate.authToken) headers.Authorization = `Bearer ${candidate.authToken}`;
   const controller = new AbortController();
   let timer = setTimeout(() => controller.abort(), 20000);
   const touch = (ms) => {
@@ -2220,6 +2330,7 @@ if (!gotLock) {
     });
     ipcMain.handle('update:check', (_event, manual) => checkForUpdates({ manual: !!manual }));
     ipcMain.handle('update:install', () => downloadAndInstallUpdate());
+    ipcMain.handle('update:mirror', () => mirrorLatestUpdate());
     ipcMain.handle('update:skip', () => {
       updateConfig.skippedVersion = updateConfig.latestVersion || '';
       persistUpdateConfig();

@@ -698,6 +698,15 @@
         <input type="text" id="updateProxy" placeholder="例如 https://ghproxy.net/" autocomplete="off" />
       </label>
       <p class="field-hint">直连失败时会自动尝试内置公共加速节点；这里可补充自己的加速前缀（逗号分隔多个），也可用浏览器打开 Release 手动下载。</p>
+      <label class="field">
+        <span>镜像服务器地址（可选）</span>
+        <input type="text" id="updateMirrorUrl" placeholder="留空则复用云端同步服务器" autocomplete="off" />
+      </label>
+      <label class="field">
+        <span>镜像服务令牌</span>
+        <input type="password" id="updateMirrorToken" placeholder="留空则复用同步服务令牌" autocomplete="off" />
+      </label>
+      <p class="field-hint">配置镜像后优先从你的服务器下载；在更新弹窗点「镜像到服务器」可把安装包同步到服务器。</p>
       <p class="field-hint" id="updateStatusHint">未检查</p>
       <div class="sync-actions">
         <button type="button" class="btn btn-ghost" id="updateCheckBtn">检查更新</button>
@@ -740,6 +749,7 @@
       <div class="update-progress hidden" id="updateProgress"><i id="updateProgressBar"></i></div>
       <p class="field-hint" id="updateProgressHint"></p>
       <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="updateMirrorBtn">镜像到服务器</button>
         <button type="button" class="btn btn-ghost" id="updateBrowserBtn">浏览器下载</button>
         <button type="button" class="btn btn-ghost" id="updateLaterBtn">稍后</button>
         <button type="button" class="btn btn-ghost" id="updateSkipBtn">跳过此版本</button>

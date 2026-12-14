@@ -28,8 +28,11 @@ const TOKEN = String(process.env.SYNC_TOKEN || '');
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const STATE_FILE = path.join(DATA_DIR, 'state.json');
 const IMAGES_DIR = path.join(DATA_DIR, 'images');
+const UPDATES_DIR = path.join(DATA_DIR, 'updates');
+const UPDATE_INDEX = path.join(UPDATES_DIR, 'index.json');
 const MAX_BODY = Math.max(1, Number(process.env.MAX_BODY_MB || 64)) * 1024 * 1024;
 const MAX_IMAGE = 32 * 1024 * 1024;
+const MAX_UPDATE = Math.max(1, Number(process.env.MAX_UPDATE_MB || 200)) * 1024 * 1024;
 const NAME_RE = /^[A-Za-z0-9._-]+$/;
 
 if (!TOKEN) {
@@ -38,6 +41,7 @@ if (!TOKEN) {
 }
 
 fs.mkdirSync(IMAGES_DIR, { recursive: true });
+fs.mkdirSync(UPDATES_DIR, { recursive: true });
 
 function readState() {
   try {
@@ -81,6 +85,43 @@ function mimeOf(name) {
       ext
     ] || 'application/octet-stream'
   );
+}
+
+/* ---------- 更新包镜像 ---------- */
+function readUpdateIndex() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(UPDATE_INDEX, 'utf8'));
+    if (Array.isArray(raw.assets)) return raw.assets.filter((item) => item && NAME_RE.test(item.name));
+  } catch {
+    /* 索引不存在 */
+  }
+  return [];
+}
+
+function writeUpdateIndex(assets) {
+  const tmp = `${UPDATE_INDEX}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ assets }, null, 2), 'utf8');
+  fs.renameSync(tmp, UPDATE_INDEX);
+}
+
+function updateMetaOf(name, size, sha256) {
+  const version = (name.match(/(\d+\.\d+\.\d+)/) || [])[1] || '';
+  const ext = path.extname(name).toLowerCase();
+  const platform = ext === '.exe' ? 'win32' : ext === '.dmg' || ext === '.zip' ? 'darwin' : ext === '.appimage' ? 'linux' : '';
+  const arch = /arm64/i.test(name) ? 'arm64' : /(x64|amd64|intel)/i.test(name) ? 'x64' : '';
+  const kind = /setup/i.test(name) ? 'installer' : 'portable';
+  return { name, size, sha256, version, platform, arch, kind, uploadedAt: new Date().toISOString() };
+}
+
+function listUpdates() {
+  return readUpdateIndex().map((item) => {
+    const file = path.join(UPDATES_DIR, item.name);
+    try {
+      return { ...item, size: fs.statSync(file).size };
+    } catch {
+      return item;
+    }
+  });
 }
 
 function sendJson(res, status, body) {
@@ -137,7 +178,8 @@ async function handle(req, res) {
       service: 'personal-workbench-sync',
       version: 1,
       revision: state.revision,
-      images: listImages().length
+      images: listImages().length,
+      updates: readUpdateIndex().length
     });
     return;
   }
@@ -188,6 +230,90 @@ async function handle(req, res) {
     persistState();
     sendJson(res, 200, { ok: true, revision: state.revision, updatedAt: state.updatedAt });
     return;
+  }
+
+  /* ---------- 更新包镜像 ---------- */
+  if (pathname === '/api/updates' && req.method === 'GET') {
+    sendJson(res, 200, { ok: true, assets: listUpdates() });
+    return;
+  }
+
+  const updateMatch = pathname.match(/^\/api\/updates\/([^/]+)$/);
+  if (updateMatch) {
+    let name;
+    try {
+      name = decodeURIComponent(updateMatch[1]);
+    } catch {
+      sendJson(res, 400, { ok: false, error: '文件名不合法' });
+      return;
+    }
+    if (!NAME_RE.test(name)) {
+      sendJson(res, 400, { ok: false, error: '文件名不合法' });
+      return;
+    }
+    const file = path.join(UPDATES_DIR, name);
+
+    if (req.method === 'GET') {
+      if (!fs.existsSync(file)) {
+        sendJson(res, 404, { ok: false, error: '更新包不存在' });
+        return;
+      }
+      const st = fs.statSync(file);
+      const common = {
+        'Content-Type': 'application/octet-stream',
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'no-store',
+        'Content-Disposition': `attachment; filename="${encodeURIComponent(name)}"`
+      };
+      const range = String(req.headers.range || '');
+      const match = range.match(/^bytes=(\d*)-(\d*)$/);
+      if (match) {
+        let start = match[1] ? Number(match[1]) : 0;
+        let end = match[2] ? Number(match[2]) : st.size - 1;
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= st.size) {
+          res.writeHead(416, { ...common, 'Content-Range': `bytes */${st.size}` });
+          res.end();
+          return;
+        }
+        end = Math.min(end, st.size - 1);
+        res.writeHead(206, {
+          ...common,
+          'Content-Length': end - start + 1,
+          'Content-Range': `bytes ${start}-${end}/${st.size}`
+        });
+        fs.createReadStream(file, { start, end }).pipe(res);
+        return;
+      }
+      res.writeHead(200, { ...common, 'Content-Length': st.size });
+      fs.createReadStream(file).pipe(res);
+      return;
+    }
+
+    if (req.method === 'PUT') {
+      try {
+        const buf = await readBody(req, MAX_UPDATE);
+        if (!buf.length) {
+          sendJson(res, 400, { ok: false, error: '空文件' });
+          return;
+        }
+        const tmp = `${file}.tmp`;
+        fs.writeFileSync(tmp, buf);
+        fs.renameSync(tmp, file);
+        const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+        const meta = updateMetaOf(name, buf.length, sha256);
+        const assets = readUpdateIndex().filter((item) => item.name !== name);
+        assets.unshift(meta);
+        assets.sort((a, b) => String(b.uploadedAt).localeCompare(String(a.uploadedAt)));
+        writeUpdateIndex(assets);
+        sendJson(res, 200, { ok: true, asset: meta });
+      } catch (err) {
+        sendJson(res, err && err.status ? err.status : 500, {
+          ok: false,
+          error: err && err.status === 413 ? '更新包过大' : '写入失败'
+        });
+      }
+      return;
+    }
   }
 
   const imageMatch = pathname.match(/^\/api\/images\/([^/]+)$/);

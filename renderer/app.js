@@ -52,7 +52,7 @@
       return { ok: true };
     },
     async info() {
-      return { version: '1.8.1', dataFile: 'localStorage' };
+      return { version: '1.9.0', dataFile: 'localStorage' };
     },
     async importImage() {
       return new Promise((resolve) => {
@@ -2893,6 +2893,8 @@
       $('#updateSource').value = cfg.sourceUrl || '';
       $('#updateToken').value = cfg.token || '';
       $('#updateProxy').value = cfg.downloadProxy || '';
+      $('#updateMirrorUrl').value = cfg.mirrorUrl || '';
+      $('#updateMirrorToken').value = cfg.mirrorToken || '';
       setUpdateStatus(
         cfg.lastCheckAt
           ? `上次检查：${formatSyncTime(cfg.lastCheckAt)}${cfg.latestVersion ? ` · 最新 v${cfg.latestVersion}` : ''}`
@@ -2910,7 +2912,9 @@
       autoCheck: $('#updateAuto').checked,
       sourceUrl: $('#updateSource').value.trim(),
       token: $('#updateToken').value.trim(),
-      downloadProxy: $('#updateProxy').value.trim()
+      downloadProxy: $('#updateProxy').value.trim(),
+      mirrorUrl: $('#updateMirrorUrl').value.trim(),
+      mirrorToken: $('#updateMirrorToken').value.trim()
     };
     try {
       const res = await api.saveUpdateConfig(payload);
@@ -3027,6 +3031,35 @@
     showToast('已跳过该版本', '下次发布新版本时会再次提示');
   }
 
+  async function mirrorCurrentUpdate() {
+    if (typeof api.mirrorUpdate !== 'function') return;
+    const btn = $('#updateMirrorBtn');
+    const original = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '镜像中…';
+    $('#updateProgress').classList.remove('hidden');
+    $('#updateProgressBar').style.width = '0%';
+    $('#updateProgressHint').textContent = '正在准备镜像…';
+    try {
+      await saveUpdateSettings(false);
+      const res = await api.mirrorUpdate();
+      if (!res?.ok) {
+        $('#updateProgressHint').textContent = `镜像失败：${res?.error || '未知错误'}`;
+        showToast('镜像失败', res?.error || '');
+        return;
+      }
+      $('#updateProgressBar').style.width = '100%';
+      $('#updateProgressHint').textContent = `已镜像 v${res.version}：${res.name}`;
+      showToast('已上传到镜像', `v${res.version} 可直接从你的服务器下载`);
+    } catch (err) {
+      $('#updateProgressHint').textContent = `镜像失败：${err.message || err}`;
+      showToast('镜像失败', String(err.message || err));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = original;
+    }
+  }
+
   function bindUpdateEvents() {
     $('#updateBtn').addEventListener('click', () => {
       if (currentUpdateInfo) renderUpdateModal(currentUpdateInfo);
@@ -3036,6 +3069,7 @@
     $('#updateSaveBtn').addEventListener('click', () => saveUpdateSettings(true));
     $('#updateInstallBtn').addEventListener('click', installUpdate);
     $('#updateSkipBtn').addEventListener('click', skipThisVersion);
+    $('#updateMirrorBtn').addEventListener('click', mirrorCurrentUpdate);
     $('#updateLaterBtn').addEventListener('click', closeUpdateModal);
     $('#updateBrowserBtn').addEventListener('click', async () => {
       if (typeof api.openReleasePage !== 'function') return;
@@ -3068,6 +3102,12 @@
         }
         if (p.stage === 'start') {
           $('#updateProgressHint').textContent = `开始通过${p.via}下载…`;
+          return;
+        }
+        if (p.stage === 'upload') {
+          $('#updateProgressBar').style.width = `${p.percent || 0}%`;
+          $('#updateProgressHint').textContent =
+            p.percent >= 100 ? '已上传到镜像服务器' : `正在上传到镜像服务器…（${Math.round((p.total || 0) / 1048576)} MB）`;
           return;
         }
         $('#updateProgressBar').style.width = `${p.percent || 0}%`;
