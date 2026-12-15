@@ -1,6 +1,6 @@
 {
   "name": "personal-workbench",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "description": "个人工作台：日历、待办、提醒、文档与 AI 助理",
   "main": "main.js",
   "author": "molin",
