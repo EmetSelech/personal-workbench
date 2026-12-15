@@ -123,6 +123,7 @@ function defaultData() {
     memos: [],
     docs: [],
     docCategories: [],
+    reviews: [],
     notified: {},
     assistant: defaultAssistant(),
     syncMeta: normalizeSyncMeta(null)
@@ -154,11 +155,32 @@ function normalizeMemo(m) {
   };
 }
 
+const REVIEW_PERIODS = ['day', 'week', 'month', 'year'];
+const REVIEW_LABELS = { day: '日报', week: '周报', month: '月报', year: '年报' };
+
+function normalizeReview(r) {
+  const start = normDate(r.start, '') || normDate(r.createdAt, '') || localDateKey();
+  const end = normDate(r.end, '') || start;
+  return {
+    id: String(r.id || Date.now() + Math.random()),
+    period: REVIEW_PERIODS.includes(r.period) ? r.period : 'week',
+    start,
+    end: end < start ? start : end,
+    title: String(r.title || '周期总结').slice(0, 120),
+    content: typeof r.content === 'string' ? r.content.slice(0, 200000) : '',
+    source: r.source === 'manual' ? 'manual' : 'ai',
+    createdAt: typeof r.createdAt === 'string' ? r.createdAt : new Date().toISOString(),
+    updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : new Date().toISOString(),
+    _syncAt: typeof r._syncAt === 'string' ? r._syncAt : ''
+  };
+}
+
 function normalize(raw) {
   if (!raw || typeof raw !== 'object') return defaultData();
   const todos = Array.isArray(raw.todos) ? raw.todos : [];
   const memos = Array.isArray(raw.memos) ? raw.memos : [];
   const docs = Array.isArray(raw.docs) ? raw.docs : [];
+  const reviews = Array.isArray(raw.reviews) ? raw.reviews : [];
   const cats = Array.isArray(raw.docCategories) ? raw.docCategories : [];
   const docCategories = cats
     .filter((c) => c && typeof c === 'object' && c.name)
@@ -192,6 +214,7 @@ function normalize(raw) {
     memos: memos.filter((m) => m && typeof m === 'object').map(normalizeMemo),
     docs: docs.filter((d) => d && typeof d === 'object').map(normalizeDoc),
     docCategories,
+    reviews: reviews.filter((r) => r && typeof r === 'object').map(normalizeReview),
     notified: raw.notified && typeof raw.notified === 'object' ? raw.notified : {},
     assistant: normalizeAssistant(raw.assistant),
     syncMeta: normalizeSyncMeta(raw.syncMeta)
@@ -499,7 +522,19 @@ function compactTodo(t) {
     color: t.color || '',
     priority: t.priority,
     done: !!t.done,
+    doneAt: t.doneAt || '',
     note: (t.note || '').slice(0, 200)
+  };
+}
+
+function compactReview(r) {
+  return {
+    id: r.id,
+    period: r.period,
+    start: r.start,
+    end: r.end,
+    title: r.title,
+    content: (r.content || '').slice(0, 4000)
   };
 }
 
@@ -750,6 +785,40 @@ const TOOL_DEFS = [
           }
         },
         required: ['items']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_reviews',
+      description: '读取「工作总结」里的周期总结（日报/周报/月报/年报），可按周期类型与日期范围筛选。',
+      parameters: {
+        type: 'object',
+        properties: {
+          period: { type: 'string', enum: ['day', 'week', 'month', 'year'], description: '周期类型，可选' },
+          start: { type: 'string', description: '范围开始 YYYY-MM-DD，可选' },
+          end: { type: 'string', description: '范围结束 YYYY-MM-DD，可选' },
+          limit: { type: 'number', description: '最多返回条数，默认 10' }
+        }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_review',
+      description: '把周期总结（周报/月报/年报等）写入「工作总结」的报告库，用户可在该页面按周期查看。',
+      parameters: {
+        type: 'object',
+        properties: {
+          period: { type: 'string', enum: ['day', 'week', 'month', 'year'], description: '周期类型' },
+          start: { type: 'string', description: '周期开始日期 YYYY-MM-DD' },
+          end: { type: 'string', description: '周期结束日期 YYYY-MM-DD' },
+          title: { type: 'string', description: '总结标题，简洁明确' },
+          content: { type: 'string', description: 'Markdown 正文' }
+        },
+        required: ['period', 'start', 'end', 'title', 'content']
       }
     }
   },
@@ -1059,6 +1128,51 @@ function runTool(name, rawArgs) {
         saveData(data);
         return toolOk(name, `已创建分类「${name}」`, { id: cat.id, name: cat.name });
       }
+      case 'list_reviews': {
+        const period = REVIEW_PERIODS.includes(args.period) ? args.period : '';
+        const from = normDate(args.start, '');
+        const to = normDate(args.end, '');
+        let list = data.reviews.slice();
+        if (period) list = list.filter((r) => r.period === period);
+        if (from) list = list.filter((r) => (r.end || r.start) >= from);
+        if (to) list = list.filter((r) => (r.start || r.end) <= to);
+        list.sort(
+          (a, b) =>
+            String(b.end || '').localeCompare(String(a.end || '')) ||
+            String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+        );
+        const limit = Math.min(20, Math.max(1, Number(args.limit) || 10));
+        return toolOk(name, `读取到 ${Math.min(list.length, limit)} 篇周期总结`, {
+          total: list.length,
+          reviews: list.slice(0, limit).map(compactReview)
+        });
+      }
+      case 'create_review': {
+        const period = REVIEW_PERIODS.includes(args.period) ? args.period : '';
+        if (!period) return toolFail(name, '缺少周期类型');
+        const start = normDate(args.start, '');
+        if (!start) return toolFail(name, '缺少周期开始日期');
+        const endRaw = normDate(args.end, '') || start;
+        const end = endRaw < start ? start : endRaw;
+        const title = str(args.title, 120) || '周期总结';
+        const content = typeof args.content === 'string' ? args.content.slice(0, 200000) : '';
+        if (!content.trim()) return toolFail(name, '总结内容为空');
+        const now = new Date().toISOString();
+        const review = {
+          id: uidMain(),
+          period,
+          start,
+          end,
+          title,
+          content,
+          source: 'ai',
+          createdAt: now,
+          updatedAt: now
+        };
+        data.reviews.push(review);
+        saveData(data);
+        return toolOk(name, `已写入${REVIEW_LABELS[period]}「${title}」`, { review: compactReview(review) });
+      }
       case 'remember_fact': {
         const text = str(args.text, 400);
         if (!text) return toolFail(name, '记忆内容为空');
@@ -1106,6 +1220,12 @@ function buildSystemPrompt() {
     .map((d) => `- ${d.title}（${categoryNameOf(d.categoryId)}，id: ${d.id}）`)
     .join('\n');
   const memory = data.assistant.memory.map((m) => `- ${m.text}`).join('\n');
+  const recentDone = data.todos
+    .filter((t) => t.done && t.doneAt && !Number.isNaN(new Date(t.doneAt).getTime()))
+    .sort((a, b) => String(b.doneAt).localeCompare(String(a.doneAt)))
+    .slice(0, 20)
+    .map((t) => `- ${localDateKey(new Date(t.doneAt))} ${t.title}`)
+    .join('\n');
   const extra = String(data.assistant.provider.extraPrompt || '').trim();
 
   return [
@@ -1124,9 +1244,12 @@ function buildSystemPrompt() {
     '9. 附件要导入日历或待办时，用 create_todos_batch 一次性批量创建：识别标题、日期、时间、备注；缺少年份按当前年份补齐，缺少时间则不填时间；条目很多时只提炼结构化结果。',
     '10. 附件要导入文档时，用 create_documents_batch 或 create_document，按用户要求的分类归档（分类不存在可自动创建），保留原文要点与 Markdown 结构。',
     '11. 只有用户要求总结、分析、答疑时，才不要写入数据；用户说“导入/填入/归档/同步到日历”时一定要调用工具真正写入。',
+    '12. 用户要生成周报、月报、年报或周期总结时，基于已完成事项撰写，并调用 create_review 写入「工作总结」的报告库：period 取 day/week/month/year，start 与 end 用该周期的首尾日期，正文用 Markdown 分段落。用户明确要求“存进文档”时，再额外调用 create_document。',
     '',
     `当前时间：${today}（周${weekday}）${pad2(now.getHours())}:${pad2(now.getMinutes())}`,
     `待办概况：共 ${data.todos.length} 条，未完成 ${pending.length} 条。今天待办：\n${todayPending || '-（今天暂无待办）'}`,
+    `最近完成（最多 20 条）：\n${recentDone || '-（暂无）'}`,
+    `工作总结（含周期报告）：共 ${data.reviews.length} 篇。`,
     `最近文档（最多 12 篇）：\n${recentDocs || '-（暂无文档）'}`,
     `长期记忆：\n${memory || '-（暂无）'}`,
     extra ? `\n用户的额外要求：\n${extra}` : ''
@@ -1464,6 +1587,7 @@ function publicSnapshot() {
     memos: data.memos,
     docs: data.docs,
     docCategories: data.docCategories,
+    reviews: data.reviews,
     notified: data.notified,
     assistant: { memory: data.assistant.memory }
   };

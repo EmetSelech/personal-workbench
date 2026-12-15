@@ -52,7 +52,7 @@
       return { ok: true };
     },
     async info() {
-      return { version: '1.9.0', dataFile: 'localStorage' };
+      return { version: '1.10.0', dataFile: 'localStorage' };
     },
     async importImage() {
       return new Promise((resolve) => {
@@ -190,6 +190,7 @@
     memos: [],
     docs: [],
     docCategories: [],
+    reviews: [],
     notified: {},
     assistant: defaultAssistant(),
     syncMeta: emptySyncMeta()
@@ -214,12 +215,17 @@
     docPageSize: 6,
     docCollapsed: new Set(),
     docRenameId: null,
-    ctxCatId: null
+    ctxCatId: null,
+    doneView: { y: new Date().getFullYear(), m: new Date().getMonth() },
+    doneScope: 'week',
+    doneAnchor: todayKey(),
+    reportId: null
   };
 
   const PAGE_META = {
     calendar: ['日历', '点击日期即可添加待办，并查看当天完成情况'],
     todos: ['待办事项', '集中管理全部待办，支持筛选、搜索与分页'],
+    completed: ['工作总结', '按日期记录每日完成情况，并按周期查看 AI 总结'],
     progress: ['完成度', '用数据了解你的完成情况与节奏'],
     docs: ['文档', '按分类整理文档，支持 Markdown、表格、图片与多格式导出']
   };
@@ -232,6 +238,7 @@
       memos: data.memos || [],
       docs: data.docs || [],
       docCategories: data.docCategories || [],
+      reviews: data.reviews || [],
       notified: data.notified || {},
       assistant: data.assistant,
       syncMeta: data.syncMeta || emptySyncMeta()
@@ -625,8 +632,9 @@
         ? `<span class="deadline-flag ${isOverdue(dl) ? 'is-overdue' : ''} ${dl.done ? 'is-done' : ''}" title="截止 ${escapeHtml(deadlineText(dl.deadline))}">截止</span>`
         : '';
       const memoCount = memoCounts[key] || 0;
+      if (memoCount) cls.push('has-memo');
       const memoMark = memoCount
-        ? `<span class="memo-mark" title="${memoCount} 条备忘录">${memoCount > 1 ? memoCount : '•'}</span>`
+        ? `<span class="memo-mark" title="这天有 ${memoCount} 条备忘录"><i>✎</i>备忘录<b>${memoCount}</b></span>`
         : '';
 
       html.push(
@@ -986,11 +994,242 @@
     $('#todayDoneEmpty').style.display = doneList.length ? 'none' : '';
   }
 
+  /* ---------------- 渲染：工作总结 ---------------- */
+  const REVIEW_LABEL = { day: '日报', week: '周报', month: '月报', year: '年报' };
+
+  function reviewRange(r) {
+    const start = r.start || String(r.createdAt || '').slice(0, 10);
+    const end = r.end || start;
+    return { start, end: end < start ? start : end };
+  }
+
+  function doneKeyOf(t) {
+    if (!t.done || !t.doneAt) return '';
+    const d = new Date(t.doneAt);
+    return Number.isNaN(d.getTime()) ? '' : dateKey(d);
+  }
+
+  function completedList(scope, anchor) {
+    const { start, end } = rangeFor(scope, anchor);
+    return data.todos
+      .filter((t) => {
+        const key = doneKeyOf(t);
+        return key && key >= start && key <= end;
+      })
+      .sort((a, b) => String(b.doneAt || '').localeCompare(String(a.doneAt || '')));
+  }
+
+  function reviewsInRange(scope, anchor) {
+    const { start, end } = rangeFor(scope, anchor);
+    return (data.reviews || [])
+      .filter((r) => {
+        const span = reviewRange(r);
+        return span.start <= end && span.end >= start;
+      })
+      .sort(
+        (a, b) =>
+          String(b.end || '').localeCompare(String(a.end || '')) ||
+          String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+      );
+  }
+
+  function renderDoneCalendar() {
+    const { y, m } = state.doneView;
+    $('#doneCalMonth').textContent = `${y} 年 ${m + 1} 月`;
+
+    const first = new Date(y, m, 1);
+    const offset = (first.getDay() + 6) % 7;
+    const start = new Date(y, m, 1 - offset);
+    const today = todayKey();
+
+    const counts = {};
+    for (const t of data.todos) {
+      const key = doneKeyOf(t);
+      if (key) counts[key] = (counts[key] || 0) + 1;
+    }
+
+    const html = [];
+    for (let i = 0; i < 42; i++) {
+      const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+      const key = dateKey(d);
+      const count = counts[key] || 0;
+      const cls = ['cal-cell', 'done-cell'];
+      if (d.getMonth() !== m) cls.push('other');
+      if (key === today) cls.push('today');
+      if (key === state.doneAnchor) cls.push('selected');
+      if (count) cls.push('has-done');
+      html.push(`<div class="${cls.join(' ')}" data-date="${key}">
+        <div class="cal-num">${d.getDate()}</div>
+        ${count ? `<span class="done-count">✓ ${count}</span>` : ''}
+      </div>`);
+    }
+    $('#doneCalGrid').innerHTML = html.join('');
+  }
+
+  function reportItemHtml(r) {
+    const span = reviewRange(r);
+    const preview = String(r.content || '')
+      .replace(/[#>*`|_-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80);
+    return `<li class="report-item ${r.id === state.reportId ? 'is-active' : ''}" data-report-id="${escapeHtml(r.id)}">
+      <div class="report-head">
+        <span class="report-title">${escapeHtml(r.title || '周期总结')}</span>
+        <span class="report-tag">${REVIEW_LABEL[r.period] || '总结'}</span>
+      </div>
+      <div class="report-period">${escapeHtml(span.start)} – ${escapeHtml(span.end)}</div>
+      ${preview ? `<div class="report-preview">${escapeHtml(preview)}</div>` : ''}
+    </li>`;
+  }
+
+  function renderCompleted() {
+    renderDoneCalendar();
+
+    const scope = state.doneScope;
+    const { label } = rangeFor(scope, state.doneAnchor);
+    $('#donePeriodLabel').textContent = label;
+    $('#doneScope')
+      .querySelectorAll('button[data-scope]')
+      .forEach((b) => b.classList.toggle('is-active', b.dataset.scope === scope));
+
+    const list = completedList(scope, state.doneAnchor);
+    const days = new Set(list.map(doneKeyOf)).size;
+    const reports = reviewsInRange(scope, state.doneAnchor);
+
+    $('#doneTotal').textContent = list.length;
+    $('#doneDays').textContent = days;
+    $('#doneReportTotal').textContent = reports.length;
+    $('#doneListCount').textContent = `${list.length} 项`;
+    $('#reportCount').textContent = `${reports.length} 篇`;
+
+    $('#doneList').innerHTML = list
+      .map((t) => {
+        const d = new Date(t.doneAt);
+        return `<li class="done-item" data-id="${escapeHtml(t.id)}">
+          <span class="done-check">✓</span>
+          <div class="done-item-main">
+            <div class="done-item-title">${escapeHtml(t.title)}</div>
+            <div class="done-item-meta">
+              <span class="pill ok">${shortDate(doneKeyOf(t))} 周${WEEK_CN[d.getDay()]} ${pad(d.getHours())}:${pad(d.getMinutes())}</span>
+              ${t.note ? `<span>${escapeHtml(t.note.slice(0, 40))}</span>` : ''}
+            </div>
+          </div>
+        </li>`;
+      })
+      .join('');
+    $('#doneEmpty').style.display = list.length ? 'none' : '';
+
+    $('#reportList').innerHTML = reports.map(reportItemHtml).join('');
+    $('#reportEmpty').style.display = reports.length ? 'none' : '';
+  }
+
+  function openReport(id) {
+    const r = (data.reviews || []).find((x) => x.id === id);
+    if (!r) return;
+    const span = reviewRange(r);
+    state.reportId = id;
+    $('#reportTitle').textContent = r.title || '周期总结';
+    $('#reportMeta').textContent = `${REVIEW_LABEL[r.period] || '总结'} · ${span.start} – ${span.end}${
+      r.createdAt ? ` · 生成于 ${String(r.createdAt).replace('T', ' ').slice(0, 16)}` : ''
+    }`;
+    $('#reportBody').innerHTML = mdToHtml(r.content || '');
+    $('#reportModal').classList.remove('hidden');
+    renderCompleted();
+  }
+
+  function closeReport() {
+    $('#reportModal').classList.add('hidden');
+    state.reportId = null;
+    renderCompleted();
+  }
+
+  function deleteReport() {
+    const r = (data.reviews || []).find((x) => x.id === state.reportId);
+    if (!r) return;
+    if (!window.confirm(`删除总结「${r.title || '周期总结'}」？`)) return;
+    data.reviews = (data.reviews || []).filter((x) => x.id !== r.id);
+    closeReport();
+    persist();
+    showToast('已删除总结', r.title || '');
+  }
+
+  function reportToDoc() {
+    const r = (data.reviews || []).find((x) => x.id === state.reportId);
+    if (!r) return;
+    const span = reviewRange(r);
+    const now = new Date().toISOString();
+    const title = `${r.title || REVIEW_LABEL[r.period] || '周期总结'}（${span.start} 至 ${span.end}）`.slice(0, 120);
+    const doc = {
+      id: uid(),
+      title,
+      content: `# ${r.title || '周期总结'}\n\n> ${span.start} 至 ${span.end}\n\n${r.content || ''}`,
+      categoryId: null,
+      createdAt: now,
+      updatedAt: now
+    };
+    data.docs.push(doc);
+    $('#reportModal').classList.add('hidden');
+    state.reportId = null;
+    state.docId = doc.id;
+    state.docPage = 1;
+    state.docMode = 'preview';
+    const searchEl = $('#docSearch');
+    if (searchEl) searchEl.value = '';
+    persist();
+    switchPage('docs');
+    renderDocs();
+    showToast('已转为文档', `${doc.title} · 预览`);
+  }
+
+  function shiftDonePeriod(delta) {
+    const d = parseKey(state.doneAnchor);
+    const scope = state.doneScope;
+    if (scope === 'day') d.setDate(d.getDate() + delta);
+    else if (scope === 'week') d.setDate(d.getDate() + delta * 7);
+    else if (scope === 'month') {
+      d.setDate(1);
+      d.setMonth(d.getMonth() + delta);
+    } else {
+      d.setDate(1);
+      d.setMonth(0);
+      d.setFullYear(d.getFullYear() + delta);
+    }
+    state.doneAnchor = dateKey(d);
+    state.doneView = { y: d.getFullYear(), m: d.getMonth() };
+    renderCompleted();
+  }
+
+  function shiftDoneMonth(delta) {
+    const d = new Date(state.doneView.y, state.doneView.m + delta, 1);
+    state.doneView = { y: d.getFullYear(), m: d.getMonth() };
+    renderDoneCalendar();
+  }
+
+  function doneReportPrompt() {
+    const scope = state.doneScope;
+    const { start, end, label } = rangeFor(scope, state.doneAnchor);
+    const list = completedList(scope, state.doneAnchor);
+    const body = list.length
+      ? list.map((t) => `- ${doneKeyOf(t)} ${t.title}${t.note ? `（${t.note.slice(0, 30)}）` : ''}`).join('\n')
+      : '-（这个周期没有完成事项）';
+    return [
+      `请根据我的已完成事项，生成一份${REVIEW_LABEL[scope]}。`,
+      `周期：${label}（${start} 至 ${end}）`,
+      `本期已完成 ${list.length} 项：`,
+      body,
+      '',
+      `请先用 create_review 工具把总结写入「工作总结」的报告库，参数 period=${scope}、start=${start}、end=${end}、title 简洁明确；`,
+      '正文用 Markdown，包含：本期概览、主要成果、节奏观察、下一步建议。不要编造没有记录的事情。'
+    ].join('\n');
+  }
+
   /* ---------------- 总渲染 ---------------- */
   function renderAll() {
     renderSidebar();
     renderCalendar();
     renderTodos();
+    renderCompleted();
     renderProgress();
   }
 
@@ -1786,6 +2025,7 @@
           <li>检索、创建、改写文档内容</li>
           <li>记住长期偏好，跨对话保留</li>
           <li>把对话内容导入指定文档</li>
+          <li>生成周报 / 月报 / 年报，写入「工作总结」</li>
           <li>导入 Excel / Word / PDF，自动填入日历或归档到分类</li>
         </ul>
       </div>`;
@@ -1919,6 +2159,10 @@
     if (Array.isArray(snap.docCategories)) {
       const ids = new Set(snap.docCategories.map((c) => c.id));
       data.docCategories = snap.docCategories.concat(data.docCategories.filter((c) => !ids.has(c.id)));
+    }
+    if (Array.isArray(snap.reviews)) {
+      const ids = new Set(snap.reviews.map((r) => r.id));
+      data.reviews = snap.reviews.concat((data.reviews || []).filter((r) => !ids.has(r.id)));
     }
     if (snap.notified && typeof snap.notified === 'object') data.notified = snap.notified;
     if (snap.assistant && Array.isArray(snap.assistant.memory)) data.assistant.memory = snap.assistant.memory;
@@ -2455,6 +2699,7 @@
     $('#pageSub').textContent = sub;
     $('#btnNewLabel').textContent = page === 'docs' ? '新建文档' : '新建待办';
     if (page === 'docs') renderDocs();
+    if (page === 'completed') renderCompleted();
   }
 
   /* ---------------- 待办操作 ---------------- */
@@ -3128,6 +3373,7 @@
         memos: Array.isArray(snap.memos) ? snap.memos : data.memos,
         docs: Array.isArray(snap.docs) ? snap.docs : data.docs,
         docCategories: (Array.isArray(snap.docCategories) ? snap.docCategories : data.docCategories).map((c) => ({ ...c, parentId: c.parentId || null })),
+        reviews: Array.isArray(snap.reviews) ? snap.reviews : data.reviews || [],
         notified: snap.notified || data.notified || {},
         assistant: normalizeAssistant(snap.assistant),
         syncMeta: normalizeSyncMetaLocal(snap.syncMeta)
@@ -3235,7 +3481,8 @@
 
     $('#btnNew').addEventListener('click', () => {
       if (state.page === 'docs') return newDoc();
-      openModal(null, state.page === 'calendar' ? state.selected : todayKey());
+      const fallback = state.page === 'completed' ? state.doneAnchor : state.page === 'calendar' ? state.selected : todayKey();
+      openModal(null, fallback);
     });
 
     $('#calPrev').addEventListener('click', () => shiftMonth(-1));
@@ -3307,6 +3554,52 @@
       else if (btn.dataset.act === 'edit') openMemoModal(memo);
     };
     $('#dayMemoList').addEventListener('click', delegateMemo);
+
+    /* ---- 工作总结 ---- */
+    $('#doneCalPrev').addEventListener('click', () => shiftDoneMonth(-1));
+    $('#doneCalNext').addEventListener('click', () => shiftDoneMonth(1));
+    $('#doneCalToday').addEventListener('click', () => {
+      const now = new Date();
+      state.doneView = { y: now.getFullYear(), m: now.getMonth() };
+      state.doneAnchor = todayKey();
+      renderCompleted();
+    });
+    $('#doneCalGrid').addEventListener('click', (e) => {
+      const cell = e.target.closest('.cal-cell');
+      if (!cell) return;
+      state.doneAnchor = cell.dataset.date;
+      const d = parseKey(state.doneAnchor);
+      state.doneView = { y: d.getFullYear(), m: d.getMonth() };
+      renderCompleted();
+    });
+    $('#doneScope').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-scope]');
+      if (!btn) return;
+      state.doneScope = btn.dataset.scope;
+      renderCompleted();
+    });
+    $('#donePrev').addEventListener('click', () => shiftDonePeriod(-1));
+    $('#doneNext').addEventListener('click', () => shiftDonePeriod(1));
+    $('#doneReportBtn').addEventListener('click', () => {
+      setAiPanel(true);
+      $('#aiInput').value = doneReportPrompt();
+      autoGrowInput();
+      $('#aiInput').focus();
+    });
+    $('#doneList').addEventListener('click', (e) => {
+      const item = e.target.closest('.done-item');
+      if (!item) return;
+      const todo = data.todos.find((t) => t.id === item.dataset.id);
+      if (todo) openModal(todo);
+    });
+    $('#reportList').addEventListener('click', (e) => {
+      const item = e.target.closest('.report-item');
+      if (item) openReport(item.dataset.reportId);
+    });
+    $('#reportMask').addEventListener('click', closeReport);
+    $('#reportCloseBtn').addEventListener('click', closeReport);
+    $('#reportToDocBtn').addEventListener('click', reportToDoc);
+    $('#reportDeleteBtn').addEventListener('click', deleteReport);
 
     $('#filters').addEventListener('click', (e) => {
       const chip = e.target.closest('.chip');
@@ -3671,6 +3964,7 @@
         memos: Array.isArray(loaded?.memos) ? loaded.memos : [],
         docs: Array.isArray(loaded?.docs) ? loaded.docs : [],
         docCategories: (Array.isArray(loaded?.docCategories) ? loaded.docCategories : []).map((c) => ({ ...c, parentId: c.parentId || null })),
+        reviews: Array.isArray(loaded?.reviews) ? loaded.reviews : [],
         notified: loaded?.notified || {},
         assistant: normalizeAssistant(loaded?.assistant),
         syncMeta: normalizeSyncMetaLocal(loaded?.syncMeta)

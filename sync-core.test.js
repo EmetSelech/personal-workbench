@@ -131,3 +131,34 @@ test('同步载荷不包含设备本地状态', () => {
   assert.equal(payload.assistant.pet, undefined);
   assert.equal(payload.assistant.activeSessionId, undefined);
 });
+
+test('周期总结按 id 合并并保留较新内容', () => {
+  const local = baseData();
+  local.reviews = [
+    { id: 'r1', period: 'week', start: '2026-12-01', end: '2026-12-07', title: '本地周报', content: '旧', createdAt: iso('2026-12-07'), _syncAt: iso('2026-12-07') }
+  ];
+  const remote = baseData();
+  remote.reviews = [
+    { id: 'r1', period: 'week', start: '2026-12-01', end: '2026-12-07', title: '云端周报', content: '新', createdAt: iso('2026-12-07'), _syncAt: iso('2026-12-08') },
+    { id: 'r2', period: 'month', start: '2026-12-01', end: '2026-12-31', title: '月报', content: '月', createdAt: iso('2026-12-08'), _syncAt: iso('2026-12-08') }
+  ];
+
+  const merged = mergeSync(local, remote);
+  assert.deepEqual(
+    merged.reviews.map((r) => r.id),
+    ['r1', 'r2']
+  );
+  assert.equal(merged.reviews[0].content, '新');
+});
+
+test('保存时给周期总结打时间戳并记录删除墓碑', () => {
+  const prev = baseData();
+  prev.reviews = [{ id: 'r1', period: 'week', title: '周报', _syncAt: iso('2026-12-02') }];
+  const next = JSON.parse(JSON.stringify(prev));
+  next.reviews = [];
+  const now = '2026-12-09T12:00:00.000Z';
+
+  const result = stampSyncMeta(prev, next, now);
+  assert.equal(result.changed, true);
+  assert.equal(result.data.syncMeta.deleted['review:r1'], now);
+});

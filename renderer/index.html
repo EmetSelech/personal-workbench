@@ -28,6 +28,10 @@
           <span>待办事项</span>
           <em class="nav-badge" id="navBadge">0</em>
         </button>
+        <button class="nav-item" data-page="completed">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.4l2.6 2.6L16 9.6"/></svg>
+          <span>工作总结</span>
+        </button>
         <button class="nav-item" data-page="progress">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>
           <span>完成度</span>
@@ -205,6 +209,68 @@
               项
             </label>
           </div>
+        </div>
+      </section>
+
+      <section class="page" id="page-completed">
+        <div class="done-layout">
+          <aside class="card done-cal">
+            <div class="done-cal-nav">
+              <span class="cal-month" id="doneCalMonth">2026 年 12 月</span>
+              <button class="icon-btn" id="doneCalPrev" title="上个月" aria-label="上个月">‹</button>
+              <button class="text-btn" id="doneCalToday">今天</button>
+              <button class="icon-btn" id="doneCalNext" title="下个月" aria-label="下个月">›</button>
+            </div>
+            <div class="cal-weekdays">
+              <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span class="wk">六</span><span class="wk">日</span>
+            </div>
+            <div class="cal-grid" id="doneCalGrid"></div>
+            <div class="cal-legend">
+              <span><i class="dot dot-done"></i>当天有完成事项</span>
+            </div>
+          </aside>
+
+          <section class="card done-main">
+            <div class="done-toolbar">
+              <div class="segmented" id="doneScope">
+                <button type="button" data-scope="day">日</button>
+                <button type="button" data-scope="week" class="is-active">周</button>
+                <button type="button" data-scope="month">月</button>
+                <button type="button" data-scope="year">年</button>
+              </div>
+              <div class="done-period">
+                <button class="icon-btn" id="donePrev" title="上一周期" aria-label="上一周期">‹</button>
+                <span id="donePeriodLabel"></span>
+                <button class="icon-btn" id="doneNext" title="下一周期" aria-label="下一周期">›</button>
+              </div>
+              <button class="btn btn-primary" id="doneReportBtn">AI 生成总结</button>
+            </div>
+
+            <div class="done-stats">
+              <div class="done-stat is-accent"><strong id="doneTotal">0</strong><span>本期完成</span></div>
+              <div class="done-stat"><strong id="doneDays">0</strong><span>有完成的天数</span></div>
+              <div class="done-stat"><strong id="doneReportTotal">0</strong><span>本期总结</span></div>
+            </div>
+
+            <div class="done-body">
+              <div class="done-list-block">
+                <div class="card-head">
+                  <h3>已完成事项</h3>
+                  <span class="muted" id="doneListCount">0 项</span>
+                </div>
+                <ul class="done-list" id="doneList"></ul>
+                <div class="empty" id="doneEmpty">这个周期还没有完成事项</div>
+              </div>
+              <div class="done-report-block">
+                <div class="card-head">
+                  <h3>周期总结</h3>
+                  <span class="muted" id="reportCount">0 篇</span>
+                </div>
+                <ul class="report-list" id="reportList"></ul>
+                <div class="empty" id="reportEmpty">还没有总结，点「AI 生成总结」让 AI 写一份</div>
+              </div>
+            </div>
+          </section>
         </div>
       </section>
 
@@ -484,6 +550,21 @@
         <button type="submit" class="btn btn-primary">存入</button>
       </div>
     </form>
+  </div>
+
+  <!-- 周期总结查看 -->
+  <div class="modal hidden" id="reportModal">
+    <div class="modal-mask" id="reportMask"></div>
+    <div class="modal-card report-card">
+      <h2 id="reportTitle">周期总结</h2>
+      <p class="modal-sub" id="reportMeta"></p>
+      <div class="md-preview report-body" id="reportBody"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="reportDeleteBtn">删除</button>
+        <button type="button" class="btn btn-ghost" id="reportCloseBtn">关闭</button>
+        <button type="button" class="btn btn-primary" id="reportToDocBtn">转为文档</button>
+      </div>
+    </div>
   </div>
 
   <div class="modal hidden" id="modal">

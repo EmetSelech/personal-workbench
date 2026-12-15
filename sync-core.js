@@ -16,7 +16,8 @@ const COLLECTIONS = [
   { key: 'todos', prefix: 'todo' },
   { key: 'memos', prefix: 'memo' },
   { key: 'docs', prefix: 'doc' },
-  { key: 'docCategories', prefix: 'category' }
+  { key: 'docCategories', prefix: 'category' },
+  { key: 'reviews', prefix: 'review' }
 ];
 
 const ASSISTANT_COLLECTIONS = [
@@ -44,7 +45,7 @@ function normalizeSyncMeta(raw) {
   const cutoff = Date.now() - TOMBSTONE_TTL_DAYS * DAY_MS;
   const deleted = src.deleted && typeof src.deleted === 'object' ? src.deleted : {};
   for (const [key, value] of Object.entries(deleted)) {
-    if (!/^(todo|memo|doc|category|memory|session):[^:]+$/.test(key)) continue;
+    if (!/^(todo|memo|doc|category|review|memory|session):[^:]+$/.test(key)) continue;
     const t = toTime(value);
     if (!t || t < cutoff) continue;
     const iso = new Date(t).toISOString();
@@ -120,6 +121,7 @@ function toSyncPayload(source) {
     memos: Array.isArray(d.memos) ? d.memos : [],
     docs: Array.isArray(d.docs) ? d.docs : [],
     docCategories: Array.isArray(d.docCategories) ? d.docCategories : [],
+    reviews: Array.isArray(d.reviews) ? d.reviews : [],
     assistant: {
       provider: a.provider && typeof a.provider === 'object' ? a.provider : {},
       memory: Array.isArray(a.memory) ? a.memory : [],
@@ -148,6 +150,7 @@ function mergeSync(local, remote) {
     memos: mergeList(l.memos, r.memos, 'memo', deleted),
     docs: mergeList(l.docs, r.docs, 'doc', deleted),
     docCategories: mergeList(l.docCategories, r.docCategories, 'category', deleted),
+    reviews: mergeList(l.reviews, r.reviews, 'review', deleted),
     assistant: {
       provider: chooseScalar(l.assistant.provider, r.assistant.provider, lMeta.providerUpdatedAt, rMeta.providerUpdatedAt, {}),
       memory: mergeList(l.assistant.memory, r.assistant.memory, 'memory', deleted),
