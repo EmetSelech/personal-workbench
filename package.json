@@ -91,7 +91,7 @@
       }
     },
     "dmg": {
-      "title": "个人工作台 ${version}",
+      "title": "PersonalWorkbench ${version}",
       "artifactName": "PersonalWorkbench-${version}-${arch}.dmg"
     }
   },
