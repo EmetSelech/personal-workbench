@@ -177,10 +177,23 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
                 <input type="search" id="searchInput" placeholder="搜索待办" />
               </div>
+              <button class="btn btn-ghost batch-btn" id="todosBatchBtn" type="button">批量完成</button>
               <button class="btn btn-ghost export-btn" id="todosExportBtn" type="button">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11M7 9l5 5 5-5M4 18v2h16v-2"/></svg>
                 导出
               </button>
+            </div>
+          </div>
+
+          <div class="batch-bar hidden" id="batchBar">
+            <div class="batch-bar-left">
+              <button class="text-btn" id="batchSelectPage" type="button">全选本页</button>
+              <button class="text-btn" id="batchSelectAll" type="button">全选全部 0 项</button>
+              <span class="batch-count" id="batchCount">勾选要完成的待办</span>
+            </div>
+            <div class="batch-bar-right">
+              <button class="btn btn-ghost" id="batchCancel" type="button">取消</button>
+              <button class="btn btn-primary" id="batchComplete" type="button">完成所选</button>
             </div>
           </div>
 

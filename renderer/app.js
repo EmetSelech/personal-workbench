@@ -207,6 +207,8 @@
     query: '',
     pageIndex: 1,
     pageSize: 8,
+    batchMode: false,
+    batchSel: new Set(),
     docId: null,
     docMode: 'preview',
     docCategory: 'all',
@@ -716,6 +718,8 @@
   }
 
   /* ---------------- 渲染：待办页 ---------------- */
+  let batchRows = [];
+
   function filteredTodos() {
     const today = todayKey();
     const weekStart = startOfWeek(new Date());
@@ -772,11 +776,19 @@
         const dayLabel =
           t.date === today ? '今天' : t.date === dateKey(new Date(Date.now() + ONE_DAY)) ? '明天' : `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
         const st = t.done ? ['done', '已完成'] : isOverdue(t) ? ['overdue', '已逾期'] : ['pending', '待完成'];
-        return `<li class="todo-row ${t.done ? 'done' : ''}" data-id="${t.id}">
-          <div class="row-main">
-            <button class="check" data-act="toggle" title="${t.done ? '标记未完成' : '标记已完成'}">
+        const picked = state.batchMode && state.batchSel.has(t.id);
+        const checkHtml = state.batchMode
+          ? t.done
+            ? `<button class="check pick" disabled title="已完成"><svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg></button>`
+            : `<button class="check pick" data-act="select" title="${picked ? '取消选择' : '选择'}">
               <svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>
-            </button>
+            </button>`
+          : `<button class="check" data-act="toggle" title="${t.done ? '标记未完成' : '标记已完成'}">
+              <svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>
+            </button>`;
+        return `<li class="todo-row ${t.done ? 'done' : ''} ${picked ? 'is-selected' : ''}" data-id="${t.id}">
+          <div class="row-main">
+            ${checkHtml}
             <i class="dot" style="background:${priorityColor[t.priority]}" title="${priorityLabel[t.priority]}优先级"></i>
             <div class="row-title-wrap">
               <span class="todo-title" data-act="edit">${escapeHtml(t.title)}</span>
@@ -792,6 +804,9 @@
         </li>`;
       })
       .join('');
+    batchRows = rows;
+    $('#todosList').classList.toggle('is-batch', state.batchMode);
+    renderBatchBar(list, rows);
 
     $('#todosEmpty').style.display = total ? 'none' : '';
     $('#pagerInfo').textContent = `共 ${total} 项 · 第 ${state.pageIndex} / ${pages} 页`;
@@ -807,6 +822,79 @@
     $('#pagerPages').innerHTML = pages > 1 ? pageButtons : '';
     $('#pagerPrev').disabled = state.pageIndex <= 1;
     $('#pagerNext').disabled = state.pageIndex >= pages;
+  }
+
+  /* ---------------- 待办批量完成 ---------------- */
+  function renderBatchBar(list, rows) {
+    $('#batchBar').classList.toggle('hidden', !state.batchMode);
+    $('#todosBatchBtn').classList.toggle('is-active', state.batchMode);
+    if (!state.batchMode) return;
+    const pageIds = rows.filter((t) => !t.done).map((t) => t.id);
+    const pickable = list.filter((t) => !t.done);
+    const allPage = pageIds.length > 0 && pageIds.every((id) => state.batchSel.has(id));
+    const allFiltered = pickable.length > 0 && pickable.every((t) => state.batchSel.has(t.id));
+    const picked = state.batchSel.size;
+    $('#batchSelectPage').textContent = allPage ? '取消本页' : '全选本页';
+    $('#batchSelectPage').disabled = pageIds.length === 0;
+    $('#batchSelectAll').textContent = allFiltered ? '取消全部' : `全选全部 ${pickable.length} 项`;
+    $('#batchSelectAll').disabled = pickable.length === 0;
+    $('#batchCount').textContent = picked ? `已选 ${picked} 项` : '勾选要完成的待办';
+    $('#batchComplete').textContent = picked ? `完成所选 ${picked} 项` : '完成所选';
+    $('#batchComplete').disabled = picked === 0;
+  }
+
+  function setBatchMode(on) {
+    state.batchMode = on;
+    state.batchSel.clear();
+    renderTodos();
+  }
+
+  function toggleBatchSelect(id) {
+    const todo = data.todos.find((t) => t.id === id);
+    if (!todo || todo.done) return;
+    if (state.batchSel.has(id)) state.batchSel.delete(id);
+    else state.batchSel.add(id);
+    const row = document.querySelector(`#todosList .todo-row[data-id="${id}"]`);
+    if (row) row.classList.toggle('is-selected', state.batchSel.has(id));
+    renderBatchBar(filteredTodos(), batchRows);
+  }
+
+  function batchSelectPage() {
+    const ids = batchRows.filter((t) => !t.done).map((t) => t.id);
+    const all = ids.length > 0 && ids.every((id) => state.batchSel.has(id));
+    ids.forEach((id) => (all ? state.batchSel.delete(id) : state.batchSel.add(id)));
+    renderTodos();
+  }
+
+  function batchSelectAll() {
+    const pickable = filteredTodos().filter((t) => !t.done);
+    const all = pickable.length > 0 && pickable.every((t) => state.batchSel.has(t.id));
+    if (all) state.batchSel.clear();
+    else pickable.forEach((t) => state.batchSel.add(t.id));
+    renderTodos();
+  }
+
+  function completeBatchSelected() {
+    if (!state.batchSel.size) return;
+    const now = new Date().toISOString();
+    let count = 0;
+    data.todos.forEach((t) => {
+      if (!state.batchSel.has(t.id) || t.done) return;
+      t.done = true;
+      t.doneAt = now;
+      delete data.notified?.[t.id];
+      count += 1;
+    });
+    state.batchMode = false;
+    state.batchSel.clear();
+    if (!count) {
+      renderTodos();
+      showToast('所选待办均已完成');
+      return;
+    }
+    persist();
+    renderAll();
+    showToast(`已完成 ${count} 项待办`);
   }
 
   /* ---------------- 导出 Excel ---------------- */
@@ -2719,6 +2807,7 @@
     if (!window.confirm(`删除待办「${t.title}」？`)) return;
     data.todos = data.todos.filter((x) => x.id !== id);
     delete data.notified?.[id];
+    state.batchSel.delete(id);
     persist();
     renderAll();
   }
@@ -3528,12 +3617,17 @@
     });
 
     const delegateTodo = (e) => {
-      const btn = e.target.closest('[data-act]');
-      if (!btn) return;
       const item = e.target.closest('[data-id]');
       if (!item) return;
-      e.stopPropagation();
       const id = item.dataset.id;
+      if (state.batchMode && e.currentTarget.id === 'todosList') {
+        e.stopPropagation();
+        toggleBatchSelect(id);
+        return;
+      }
+      const btn = e.target.closest('[data-act]');
+      if (!btn) return;
+      e.stopPropagation();
       if (btn.dataset.act === 'toggle') toggleTodo(id);
       else if (btn.dataset.act === 'delete') deleteTodo(id);
       else if (btn.dataset.act === 'edit') openModal(data.todos.find((t) => t.id === id));
@@ -3606,6 +3700,7 @@
       if (!chip) return;
       state.filter = chip.dataset.filter;
       state.pageIndex = 1;
+      state.batchSel.clear();
       document.querySelectorAll('#filters .chip').forEach((c) => c.classList.toggle('is-active', c === chip));
       renderTodos();
     });
@@ -3613,10 +3708,16 @@
     $('#searchInput').addEventListener('input', (e) => {
       state.query = e.target.value;
       state.pageIndex = 1;
+      state.batchSel.clear();
       renderTodos();
     });
 
     $('#todosExportBtn').addEventListener('click', openExportModal);
+    $('#todosBatchBtn').addEventListener('click', () => setBatchMode(!state.batchMode));
+    $('#batchSelectPage').addEventListener('click', batchSelectPage);
+    $('#batchSelectAll').addEventListener('click', batchSelectAll);
+    $('#batchCancel').addEventListener('click', () => setBatchMode(false));
+    $('#batchComplete').addEventListener('click', completeBatchSelected);
     $('#exportMask').addEventListener('click', closeExportModal);
     $('#exportCancel').addEventListener('click', closeExportModal);
     $('#exportScope').addEventListener('click', (e) => {

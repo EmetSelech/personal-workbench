@@ -828,6 +828,36 @@ ul { list-style: none; margin: 0; padding: 0; }
   stroke: currentColor;
   stroke-width: 1.8;
 }
+.batch-btn { padding: 7px 12px; font-size: 12.5px; white-space: nowrap; }
+.batch-btn.is-active { background: var(--accent-soft); border-color: #cfd9ff; color: var(--accent); font-weight: 600; }
+
+.batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 12px 0 2px;
+  padding: 8px 12px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  border: 1px solid #d8e0ff;
+}
+.batch-bar-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.batch-bar-right { display: flex; align-items: center; gap: 8px; }
+.batch-bar .text-btn { font-size: 12px; padding: 5px 9px; }
+.batch-bar .text-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.batch-count { font-size: 12px; color: var(--text-2); margin-left: 4px; }
+.batch-bar .btn { padding: 7px 14px; font-size: 12.5px; }
+
+.todos-list.is-batch .todo-row { cursor: pointer; }
+.todos-list.is-batch .todo-del { display: none; }
+.todos-list.is-batch .todo-row.is-selected { background: var(--accent-soft); border-color: #cfd9ff; }
+.todos-list.is-batch .check.pick { background: #fff; border-color: #c8d0e3; }
+.todos-list.is-batch .check.pick svg { opacity: 0; }
+.todos-list.is-batch .todo-row.is-selected .check.pick { background: var(--accent); border-color: var(--accent); }
+.todos-list.is-batch .todo-row.is-selected .check.pick svg { opacity: 1; }
+.todos-list.is-batch .check.pick:disabled { opacity: 0.45; cursor: default; }
 .chip {
   border: 1px solid var(--line);
   background: #fff;
