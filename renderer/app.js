@@ -82,6 +82,12 @@
     async setStartup() {
       return { ok: false, packaged: false, supported: false, openAtLogin: false, error: '仅桌面应用可用' };
     },
+    async getAppSettings() {
+      return { ok: true, supported: false, settings: { closeToTray: true } };
+    },
+    async saveAppSettings(patch) {
+      return { ok: true, supported: false, settings: { ...(patch || {}) } };
+    },
     async getSyncConfig() {
       return {
         ok: false,
@@ -358,6 +364,7 @@
         <div class="memo-title">${escapeHtml(m.title)}</div>
         ${m.note ? `<div class="memo-note">${escapeHtml(m.note)}</div>` : ''}
       </div>
+      ${m.reminder && m.time ? '<span class="memo-remind" title="到点会提醒">提醒</span>' : ''}
       ${m.time ? `<span class="memo-time">${escapeHtml(m.time)}</span>` : ''}
       <button class="memo-del" data-act="delete" title="删除">×</button>
     </li>`;
@@ -2933,6 +2940,7 @@
 
   /* ---------------- 备忘录弹窗 ---------------- */
   let editingMemoId = null;
+  let memoReminderTouched = false;
 
   function openMemoModal(memo, presetDate) {
     editingMemoId = memo ? memo.id : null;
@@ -2941,8 +2949,24 @@
     $('#memoTime').value = memo ? memo.time || '' : '';
     $('#memoTitle').value = memo ? memo.title : '';
     $('#memoNote').value = memo ? memo.note || '' : '';
+    // 编辑已有备忘录时保留原设置；新建时填了时间就默认提醒
+    memoReminderTouched = !!memo;
+    $('#memoReminder').checked = memo ? memo.reminder === true : false;
+    syncMemoReminder();
     $('#memoModal').classList.remove('hidden');
     setTimeout(() => $('#memoTitle').focus(), 30);
+  }
+
+  // 没有时间就无法提醒，勾选框随之禁用
+  function syncMemoReminder() {
+    const hasTime = !!$('#memoTime').value;
+    const box = $('#memoReminder');
+    if (!hasTime) box.checked = false;
+    else if (!memoReminderTouched) box.checked = true;
+    box.disabled = !hasTime;
+    $('#memoReminderHint').textContent = hasTime
+      ? '到点后会弹出系统通知并播放提示音（应用需保持运行）。'
+      : '需要先填写时间，到点后会弹出系统通知并播放提示音。';
   }
 
   function closeMemoModal() {
@@ -2962,12 +2986,16 @@
       date,
       time: $('#memoTime').value,
       title,
-      note: $('#memoNote').value.trim()
+      note: $('#memoNote').value.trim(),
+      reminder: $('#memoReminder').checked && !!$('#memoTime').value
     };
     data.memos = data.memos || [];
     if (editingMemoId) {
       const memo = data.memos.find((m) => m.id === editingMemoId);
-      if (memo) Object.assign(memo, payload, { updatedAt: new Date().toISOString() });
+      if (memo) {
+        Object.assign(memo, payload, { updatedAt: new Date().toISOString() });
+        if (payload.reminder) delete data.notified?.[memo.id];
+      }
       showToast('已保存备忘录', title);
     } else {
       data.memos.push({
@@ -2991,6 +3019,7 @@
     const index = data.memos.findIndex((m) => m.id === id);
     if (index < 0) return;
     const [memo] = data.memos.splice(index, 1);
+    delete data.notified?.[id];
     persist();
     renderAll();
     showToast('已删除备忘录', memo.title);
@@ -3001,6 +3030,7 @@
     $('#settingsModal').classList.remove('hidden');
     loadSyncSettings();
     loadUpdateSettings();
+    loadWindowSettings();
     const toggle = $('#startupToggle');
     const hint = $('#startupHint');
     toggle.checked = false;
@@ -3025,6 +3055,60 @@
 
   function closeSettings() {
     $('#settingsModal').classList.add('hidden');
+  }
+
+  async function loadWindowSettings() {
+    const toggle = $('#closeToTrayToggle');
+    const hint = $('#closeToTrayHint');
+    toggle.checked = true;
+    toggle.disabled = true;
+    hint.textContent = '正在读取设置...';
+    try {
+      const res = await api.getAppSettings();
+      if (!res?.ok) {
+        hint.textContent = res?.error || '读取失败';
+        return;
+      }
+      toggle.checked = res.settings?.closeToTray !== false;
+      if (res.supported === false) {
+        hint.textContent = '仅桌面应用中可用。';
+        return;
+      }
+      toggle.disabled = false;
+      hint.textContent = toggle.checked
+        ? '已开启：点击关闭按钮会最小化到任务栏，提醒继续生效；可从托盘图标退出。'
+        : '已关闭：点击关闭按钮会直接退出应用，到点提醒不会触发。';
+    } catch (err) {
+      hint.textContent = `读取失败：${err.message || err}`;
+    }
+  }
+
+  async function toggleCloseToTray() {
+    const toggle = $('#closeToTrayToggle');
+    const hint = $('#closeToTrayHint');
+    const enabled = toggle.checked;
+    toggle.disabled = true;
+    hint.textContent = '正在保存...';
+    try {
+      const res = await api.saveAppSettings({ closeToTray: enabled });
+      if (!res?.ok) {
+        toggle.checked = !enabled;
+        hint.textContent = res?.error || '设置失败';
+        showToast('设置失败', res?.error || '');
+        return;
+      }
+      toggle.checked = res.settings?.closeToTray !== false;
+      hint.textContent = toggle.checked
+        ? '已开启：点击关闭按钮会最小化到任务栏，提醒继续生效；可从托盘图标退出。'
+        : '已关闭：点击关闭按钮会直接退出应用，到点提醒不会触发。';
+      showToast(toggle.checked ? '已开启关闭时最小化' : '已关闭关闭时最小化', '');
+    } catch (err) {
+      toggle.checked = !enabled;
+      hint.textContent = '设置失败';
+      showToast('设置失败', String(err.message || err));
+    } finally {
+      toggle.disabled = false;
+    }
   }
 
   async function toggleStartup() {
@@ -3502,18 +3586,23 @@
     const now = Date.now();
     const fired = [];
     data.notified = data.notified || {};
-    for (const t of data.todos) {
-      if (t.done || !t.reminder || !t.time) continue;
-      const due = new Date(`${t.date}T${t.time}:00`).getTime();
-      const key = `${t.date}T${t.time}`;
-      if (!due || due > now || now - due > 12 * 3600e3) continue;
-      if (data.notified[t.id] === key) continue;
-      data.notified[t.id] = key;
-      fired.push(t);
-    }
+    const collect = (item, kind) => {
+      if (!item || !item.reminder || !item.time) return;
+      if (kind === 'todo' && item.done) return;
+      const due = new Date(`${item.date}T${item.time}:00`).getTime();
+      const key = `${item.date}T${item.time}`;
+      if (!due || due > now || now - due > 12 * 3600e3) return;
+      if (data.notified[item.id] === key) return;
+      data.notified[item.id] = key;
+      fired.push({ ...item, kind });
+    };
+    for (const t of data.todos) collect(t, 'todo');
+    for (const m of data.memos || []) collect(m, 'memo');
     if (fired.length) {
       persist();
-      fired.forEach((t) => showToast('待办提醒', `${t.time} · ${t.title}`));
+      fired.forEach((item) =>
+        showToast(item.kind === 'memo' ? '备忘录提醒' : '待办提醒', `${item.time} · ${item.title}`)
+      );
       beep();
     }
   }
@@ -4015,11 +4104,17 @@
     $('#memoForm').addEventListener('submit', submitMemo);
     $('#memoCancel').addEventListener('click', closeMemoModal);
     $('#memoMask').addEventListener('click', closeMemoModal);
+    $('#memoTime').addEventListener('input', syncMemoReminder);
+    $('#memoTime').addEventListener('change', syncMemoReminder);
+    $('#memoReminder').addEventListener('change', () => {
+      memoReminderTouched = true;
+    });
 
     $('#settingsBtn').addEventListener('click', openSettings);
     $('#settingsMask').addEventListener('click', closeSettings);
     $('#settingsClose').addEventListener('click', closeSettings);
     $('#startupToggle').addEventListener('change', toggleStartup);
+    $('#closeToTrayToggle').addEventListener('change', toggleCloseToTray);
     $('#syncSaveBtn').addEventListener('click', () => saveSyncForm());
     $('#syncTestBtn').addEventListener('click', testSyncSettings);
     $('#syncNowBtn').addEventListener('click', syncNowManual);
@@ -4086,8 +4181,10 @@
 
     api.onReminder((list) => {
       if (!Array.isArray(list) || !list.length) return;
-      list.forEach((t) => showToast('待办提醒', `${t.time} · ${t.title}`));
-      beep();
+      // 系统提示音已由主进程播放，这里只负责页面内的 Toast 与刷新
+      list.forEach((item) =>
+        showToast(item.kind === 'memo' ? '备忘录提醒' : '待办提醒', `${item.time} · ${item.title}`)
+      );
       renderAll();
     });
 

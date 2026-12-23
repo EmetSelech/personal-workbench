@@ -695,6 +695,11 @@
         <span>内容</span>
         <textarea id="memoNote" rows="4" maxlength="3000" placeholder="补充说明（可选）"></textarea>
       </label>
+      <label class="switch-row">
+        <input type="checkbox" id="memoReminder" />
+        <span>到点发送系统提醒</span>
+      </label>
+      <p class="field-hint" id="memoReminderHint">需要先填写时间，到点后会弹出系统通知并播放提示音。</p>
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost" id="memoCancel">取消</button>
         <button type="submit" class="btn btn-primary" id="memoSave">保存</button>
@@ -738,6 +743,11 @@
         <span>开机时自动启动个人工作台</span>
       </label>
       <p class="field-hint" id="startupHint">正在读取系统设置...</p>
+      <label class="switch-row">
+        <input type="checkbox" id="closeToTrayToggle" />
+        <span>点击关闭时最小化到任务栏，后台继续运行提醒</span>
+      </label>
+      <p class="field-hint" id="closeToTrayHint">正在读取设置...</p>
 
       <div class="settings-divider"></div>
       <h3 class="settings-title">云端同步</h3>

@@ -2311,6 +2311,17 @@ body.ai-panel-open .toast { right: auto; left: 26px; }
   font-weight: 600;
 }
 
+.memo-remind {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+}
+
 .memo-del {
   flex: 0 0 auto;
   width: 20px;

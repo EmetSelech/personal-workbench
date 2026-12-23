@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Notification, Menu, protocol, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Notification, Menu, Tray, nativeImage, protocol, dialog, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -149,6 +149,7 @@ function normalizeMemo(m) {
     time: normTime(m.time),
     title: String(m.title || '未命名备忘录').slice(0, 200),
     note: typeof m.note === 'string' ? m.note.slice(0, 5000) : '',
+    reminder: m.reminder === true,
     createdAt: typeof m.createdAt === 'string' ? m.createdAt : new Date().toISOString(),
     updatedAt: typeof m.updatedAt === 'string' ? m.updatedAt : new Date().toISOString(),
     _syncAt: typeof m._syncAt === 'string' ? m._syncAt : ''
@@ -376,35 +377,40 @@ function checkReminders() {
   if (!data) return;
   const now = Date.now();
   const fired = [];
+  data.notified = data.notified || {};
 
-  for (const todo of data.todos) {
-    if (todo.done || !todo.reminder || !todo.time) continue;
-    const due = dueTimestamp(todo);
-    if (!due) continue;
-    const key = `${todo.date}T${todo.time}`;
-    if (due > now || now - due > 12 * 60 * 60 * 1000) continue;
-    if (data.notified[todo.id] === key) continue;
+  const collect = (item, kind) => {
+    if (!item || !item.reminder || !item.time) return;
+    if (kind === 'todo' && item.done) return;
+    const due = dueTimestamp(item);
+    if (!due) return;
+    const key = `${item.date}T${item.time}`;
+    if (due > now || now - due > 12 * 60 * 60 * 1000) return;
+    if (data.notified[item.id] === key) return;
 
-    data.notified[todo.id] = key;
-    fired.push(todo);
+    data.notified[item.id] = key;
+    fired.push({ ...item, kind });
 
-    if (Notification.isSupported()) {
-      const n = new Notification({
-        title: '待办提醒',
-        body: `${todo.time} · ${todo.title}${todo.note ? '\n' + todo.note : ''}`,
-        silent: false
-      });
-      n.on('click', () => {
-        if (win) {
-          win.show();
-          win.focus();
-        }
-      });
-      n.show();
-    }
-  }
+    if (!Notification.isSupported()) return;
+    const n = new Notification({
+      title: kind === 'memo' ? '备忘录提醒' : '待办提醒',
+      body: `${item.time} · ${item.title}${item.note ? '\n' + item.note : ''}`,
+      silent: false
+    });
+    n.on('click', () => showMainWindow());
+    n.show();
+  };
+
+  for (const todo of data.todos) collect(todo, 'todo');
+  for (const memo of data.memos || []) collect(memo, 'memo');
 
   if (fired.length) {
+    // 系统通知的声音可能被系统设置或专注模式关闭，这里再补一次系统提示音
+    try {
+      shell.beep();
+    } catch {
+      /* 提示音失败不影响提醒 */
+    }
     try {
       saveData(data);
     } catch (err) {
@@ -2334,6 +2340,101 @@ function startUpdateTimer() {
   }, 6 * 60 * 60 * 1000);
 }
 
+/* ---------------- 本机设置（窗口行为） ---------------- */
+const appSettingsFile = () => path.join(app.getPath('userData'), 'app-settings.json');
+
+function defaultAppSettings() {
+  return { closeToTray: true };
+}
+
+let appSettings = defaultAppSettings();
+
+function normalizeAppSettings(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return { closeToTray: src.closeToTray !== false };
+}
+
+function loadAppSettings() {
+  try {
+    appSettings = normalizeAppSettings(JSON.parse(fs.readFileSync(appSettingsFile(), 'utf8')));
+  } catch {
+    appSettings = defaultAppSettings();
+  }
+  return appSettings;
+}
+
+function persistAppSettings() {
+  try {
+    fs.mkdirSync(path.dirname(appSettingsFile()), { recursive: true });
+    fs.writeFileSync(appSettingsFile(), JSON.stringify(appSettings, null, 2), 'utf8');
+  } catch (err) {
+    console.error('保存本机设置失败:', err);
+  }
+}
+
+/* ---------------- 托盘 ---------------- */
+// 32×32 圆角蓝色底 + 白色对勾，避免额外依赖图片资源
+const TRAY_ICON_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABN0lEQVR42mNgQAM+dZ//0xIz4AO0thyvI+hlOVZH0NtyFEcMlOVwR4w6YNg6IK77y/81h3+CMYhNVweEtX75f/f53/8wcPvpX/o64MytP//RAa5QoLoDdp39hWE53UJgxcGfGJa///zvf8akr7R3wPQtP/5jA5Xzv5GfC3rXfv+//fQvMI1PXevy71gt7179nfxsCLIUGSza8xOrupLZ3/7/xkxz/+fu+EFZOQDyOTpAd0RS35f/L9//w1C37ugvygsi9BBAd0RA4+f/1x9jev3Apd/UKwlBluFyxLFrvzHEL937Q/2iGJcj0MHj13//x3R9oU1dQMgRX3/8+5837SttKyN8jqhf/I0+tSE2R0zc8IO+1TGyI3CVDTRvD4S2fgHj0RbR8HDAgHdMBkXXbFB0Tgeqew4A+hYMtgM+Cf8AAAAASUVORK5CYII=';
+
+let tray = null;
+let quitting = false;
+let trayHintShown = false;
+
+function trayIcon() {
+  try {
+    const img = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
+    return process.platform === 'darwin' ? img.resize({ width: 18, height: 18 }) : img.resize({ width: 16, height: 16 });
+  } catch {
+    return nativeImage.createEmpty();
+  }
+}
+
+function showMainWindow() {
+  if (!win || win.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  if (!win.isVisible()) win.show();
+  win.focus();
+}
+
+function ensureTray() {
+  if (tray) return tray;
+  try {
+    tray = new Tray(trayIcon());
+  } catch (err) {
+    console.error('创建托盘图标失败:', err);
+    tray = null;
+    return null;
+  }
+  tray.setToolTip('个人工作台 · 待办与备忘录提醒保持运行');
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: '显示主界面', click: () => showMainWindow() },
+      { type: 'separator' },
+      {
+        label: '退出个人工作台',
+        click: () => {
+          quitting = true;
+          app.quit();
+        }
+      }
+    ])
+  );
+  tray.on('click', () => showMainWindow());
+  tray.on('double-click', () => showMainWindow());
+  return tray;
+}
+
+function destroyTray() {
+  if (!tray) return;
+  tray.destroy();
+  tray = null;
+  trayHintShown = false;
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1320,
@@ -2367,6 +2468,26 @@ function createWindow() {
     }
   });
 
+  win.on('close', (event) => {
+    if (quitting || !appSettings.closeToTray) return;
+    event.preventDefault();
+    ensureTray();
+    win.minimize();
+    if (!trayHintShown) {
+      trayHintShown = true;
+      try {
+        if (process.platform === 'win32' && tray && typeof tray.displayBalloon === 'function') {
+          tray.displayBalloon({
+            title: '个人工作台仍在运行',
+            content: '已最小化到任务栏，待办与备忘录提醒会继续生效。'
+          });
+        }
+      } catch {
+        /* 气泡提示失败可忽略 */
+      }
+    }
+  });
+
   win.on('closed', () => {
     win = null;
   });
@@ -2391,6 +2512,7 @@ if (!gotLock) {
     lastSaved = deepClone(data);
     loadSyncConfig();
     loadUpdateConfig();
+    loadAppSettings();
 
     ipcMain.handle('data:load', () => data);
     ipcMain.handle('data:save', (_event, next) => {
@@ -2401,6 +2523,9 @@ if (!gotLock) {
         for (const todo of next.todos || []) {
           if (todo.done) delete notified[todo.id];
           else if (notified[todo.id] && notified[todo.id] !== `${todo.date}T${todo.time}`) delete notified[todo.id];
+        }
+        for (const memo of next.memos || []) {
+          if (notified[memo.id] && notified[memo.id] !== `${memo.date}T${memo.time}`) delete notified[memo.id];
         }
         saveData({ ...next, notified });
         return { ok: true };
@@ -2413,6 +2538,13 @@ if (!gotLock) {
       version: app.getVersion(),
       dataFile: dataFile()
     }));
+    ipcMain.handle('app:getSettings', () => ({ ok: true, settings: { ...appSettings } }));
+    ipcMain.handle('app:saveSettings', (_event, patch) => {
+      appSettings = normalizeAppSettings({ ...appSettings, ...(patch && typeof patch === 'object' ? patch : {}) });
+      persistAppSettings();
+      if (!appSettings.closeToTray) destroyTray();
+      return { ok: true, settings: { ...appSettings } };
+    });
 
     // macOS 的开机自启动由系统登录项管理，不接受 path 参数
     const startupOptions = () =>
@@ -2742,6 +2874,10 @@ if (!gotLock) {
     });
   });
 }
+
+app.on('before-quit', () => {
+  quitting = true;
+});
 
 app.on('window-all-closed', () => {
   if (reminderTimer) clearInterval(reminderTimer);
