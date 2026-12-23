@@ -32,8 +32,11 @@ jobs:
         run: npm run test:sync
 
       # macOS 包只能在 macOS 上构建；签名证书不存在时构建未签名版本
+      # 先出 zip（稳定），再尝试 dmg；dmg 在 CI 上偶发 hdiutil 卷忙导致失败，失败时仅发布 zip
       - name: Build macOS packages (x64 + arm64)
-        run: npx electron-builder --mac --x64 --arm64 --publish never
+        run: |
+          npx electron-builder --mac zip --x64 --arm64 --publish never
+          npx electron-builder --mac dmg --x64 --arm64 --publish never || echo "DMG 构建失败，本次仅发布 zip 产物"
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
@@ -50,4 +53,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.release_tag || github.ref_name }}
-        run: gh release upload "$TAG" dist/*.dmg dist/*.zip --clobber
+        run: |
+          FILES=$(find dist -maxdepth 1 \( -name '*.dmg' -o -name '*.zip' \) -print)
+          if [ -z "$FILES" ]; then echo "没有可上传的 macOS 产物"; exit 1; fi
+          echo "上传：$FILES"
+          gh release upload "$TAG" $FILES --clobber
