@@ -3076,7 +3076,7 @@
       }
       toggle.disabled = false;
       hint.textContent = toggle.checked
-        ? '已开启：点击关闭按钮会最小化到任务栏，提醒继续生效；可从托盘图标退出。'
+        ? '已开启：点击关闭按钮会隐藏到系统托盘，提醒继续生效；点击托盘图标可恢复窗口。'
         : '已关闭：点击关闭按钮会直接退出应用，到点提醒不会触发。';
     } catch (err) {
       hint.textContent = `读取失败：${err.message || err}`;
@@ -3099,9 +3099,9 @@
       }
       toggle.checked = res.settings?.closeToTray !== false;
       hint.textContent = toggle.checked
-        ? '已开启：点击关闭按钮会最小化到任务栏，提醒继续生效；可从托盘图标退出。'
+        ? '已开启：点击关闭按钮会隐藏到系统托盘，提醒继续生效；点击托盘图标可恢复窗口。'
         : '已关闭：点击关闭按钮会直接退出应用，到点提醒不会触发。';
-      showToast(toggle.checked ? '已开启关闭时最小化' : '已关闭关闭时最小化', '');
+      showToast(toggle.checked ? '已开启关闭时隐藏到托盘' : '已关闭关闭时隐藏到托盘', '');
     } catch (err) {
       toggle.checked = !enabled;
       hint.textContent = '设置失败';

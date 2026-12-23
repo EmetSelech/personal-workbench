@@ -2472,14 +2472,14 @@ function createWindow() {
     if (quitting || !appSettings.closeToTray) return;
     event.preventDefault();
     ensureTray();
-    win.minimize();
+    win.hide();
     if (!trayHintShown) {
       trayHintShown = true;
       try {
         if (process.platform === 'win32' && tray && typeof tray.displayBalloon === 'function') {
           tray.displayBalloon({
             title: '个人工作台仍在运行',
-            content: '已最小化到任务栏，待办与备忘录提醒会继续生效。'
+            content: '窗口已最小化到系统托盘，待办与备忘录提醒会继续生效。'
           });
         }
       } catch {
