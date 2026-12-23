@@ -64,6 +64,19 @@ test('macOS 按架构挑选 dmg', () => {
   assert.strictEqual(pickAsset(rel, 'darwin', 'x64').url, 'intel');
 });
 
+test('macOS 缺少同架构 dmg 时回退到同架构 zip，不跨架构选 dmg', () => {
+  const rel = parseRelease({
+    tag_name: 'v1.7.0',
+    assets: [
+      { name: 'PersonalWorkbench-1.7.0-arm64.dmg', browser_download_url: 'apple-dmg' },
+      { name: 'PersonalWorkbench-1.7.0-arm64.zip', browser_download_url: 'apple-zip' },
+      { name: 'PersonalWorkbench-1.7.0-x64.zip', browser_download_url: 'intel-zip' }
+    ]
+  });
+  assert.strictEqual(pickAsset(rel, 'darwin', 'x64').url, 'intel-zip');
+  assert.strictEqual(pickAsset(rel, 'darwin', 'arm64').url, 'apple-dmg');
+});
+
 test('无匹配资产时返回 null', () => {
   const rel = parseRelease({ tag_name: 'v1.7.0', assets: [{ name: 'readme.txt', browser_download_url: 'u' }] });
   assert.strictEqual(pickAsset(rel, 'win32', 'x64'), null);

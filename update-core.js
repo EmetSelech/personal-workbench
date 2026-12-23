@@ -66,9 +66,17 @@ function pickAsset(release, platform, arch) {
 
   if (platform === 'darwin') {
     const isArm = arch === 'arm64';
+    const archPattern = isArm ? /arm64/i : /x64|intel/i;
     const dmgs = assets.filter((a) => /\.dmg$/i.test(a.name));
-    const preferred = isArm ? dmgs.find((a) => /arm64/i.test(a.name)) : dmgs.find((a) => /x64|intel/i.test(a.name));
-    return preferred || dmgs[0] || assets.find((a) => /\.zip$/i.test(a.name)) || null;
+    const zips = assets.filter((a) => /\.zip$/i.test(a.name));
+    // 优先同架构的 dmg，其次同架构的 zip；不支持架构的安装包只在没有 zip 时兜底
+    return (
+      dmgs.find((a) => archPattern.test(a.name)) ||
+      zips.find((a) => archPattern.test(a.name)) ||
+      zips[0] ||
+      dmgs[0] ||
+      null
+    );
   }
 
   return assets.find((a) => /\.AppImage$/i.test(a.name)) || null;
